@@ -1,0 +1,37 @@
+# -- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# -- Ambiente virtual --------------------------------------------------------
+.venv/
+venv/
+env/
+
+# -- Testes / ferramentas ----------------------------------------------------
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# -- Jupyter -----------------------------------------------------------------
+.ipynb_checkpoints/
+*.nbconvert.ipynb
+notebooks/**/*.ipynb_checkpoints/
+
+# -- Medidas geradas (ficam só na bancada) -----------------------------------
+# o catalogo de componentes e' versionado; as medidas e figuras nao.
+data/SA/
+data/VSWR/
+data/CAT/
+data/S21/
+data/parts_backup_*.json
+
+# -- Sistema -----------------------------------------------------------------
+.DS_Store
+*.swp
+*~
