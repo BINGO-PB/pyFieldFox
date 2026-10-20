@@ -5,7 +5,7 @@ Script de demonstração com mock do FieldFox.
 
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import logging
 from unittest.mock import MagicMock, patch

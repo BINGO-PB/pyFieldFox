@@ -16,40 +16,57 @@ Aplicação para automatizar testes de receptor RF com analisador de espectro **
 - Número de pontos de medição
 - Modo de detecção (Peak, Log, Sample, Average)
 - Tempo de residência
-- **Duração da medida em segundos** (`duration_sec`): o instrumento é varrido
-  repetidamente durante esse intervalo e o host acumula `max-hold`, `min-hold`
-  e média (SA) ou o pior caso por ponto (VSWR).
+- **Janela de aquisição por etapa**: `duration_sec` (segundos) nas etapas SA ou
+  `sweeps` (número de varreduras) nas etapas de cabo. O host varre o
+  instrumento repetidamente e acumula `max-hold`, `min-hold` e média (SA) ou o
+  pior caso por ponto (VSWR).
 
 ### Recursos
 - ✅ Cliente SCPI com comunicação via socket LAN
 - ✅ **FieldFox simulado** (`src/fieldfox_sim.py`) para rodar sem hardware
 - ✅ **Verificação dos comandos SCPI** (leitura de volta + `SYST:ERR?`)
-- ✅ Medições com duração configurável em segundos
-- ✅ Medições automatizadas
+- ✅ Campanha declarativa em JSON (`campaigns/*.json`) — nada fixo no código
+- ✅ **CLI com click + typer** e **execução etapa a etapa** (para trocar cabos)
+- ✅ **Catálogo de componentes** (`data/parts.json`) com valores de datasheet e medidos
+- ✅ **Layout da observação** → diagrama Mermaid
+- ✅ **Fusão de datasets** comparando apenas componentes idênticos
 - ✅ Armazenamento de resultados (CSV + metadados JSON)
 - ✅ Suite de testes com critérios de passa/falha
-- ✅ Relatórios automáticos
-- ✅ Testes unitários
+- ✅ Relatórios automáticos e quatro figuras
+- ✅ Testes unitários (pytest/unittest)
 
 ## 📁 Estrutura do Projeto
 
 ```
 receiver/
 ├── src/
-│   ├── __init__.py
 │   ├── scpi_client.py          # Cliente SCPI + construtor de comandos
 │   ├── fieldfox_sim.py         # FieldFox simulado (sem hardware)
 │   ├── scpi_check.py           # Verificação do plano de comandos SCPI
-│   ├── measurements.py         # Medições (com duration_sec)
-│   ├── data_storage.py         # Armazenamento e relatórios
-│   ├── test_suite.py           # Suite de testes automatizados
-│   ├── main.py                 # Aplicação principal
-│   └── test_measurements.py    # Testes unitários
-├── data/                       # Diretório para resultados
+│   ├── measurements.py         # Medições (duration_sec ou sweeps)
+│   ├── campaign.py             # Campanha JSON + CampaignRunner
+│   ├── main.py                 # CLI (click + typer)
+│   ├── parts.py                # Catálogo de componentes (data/parts.json)
+│   ├── layout.py               # Layout da observação -> Mermaid
+│   ├── analysis.py             # Fusão de datasets por componente
+│   ├── data_loader.py          # Leitura das medidas gravadas
+│   ├── figures.py              # As quatro figuras da campanha
+│   ├── report.py               # Resumo em texto + relatório JSON
+│   ├── data_storage.py         # Gravação de CSV + metadados
+│   ├── test_suite.py           # Adaptador TestCase -> CampaignStep
+│   └── test_measurements.py    # Testes (pytest/unittest)
+├── campaigns/uirapuru.json     # Definição da campanha
+├── data/parts.json             # Catálogo de componentes (versionado)
+├── data/SA, data/VSWR, data/CAT  # Medidas, traços e relatórios (gerados)
 ├── notebooks/
-│   └── uirapuru_receiver_tests.ipynb   # Roteiro UIRAPURU + visualização
-├── plan.md                     # Plano do projeto
-└── README.md                   # Este arquivo
+│   ├── uirapuru_receiver_tests.ipynb    # Execução etapa a etapa
+│   ├── uirapuru_panel.ipynb             # Painel gráfico (ipywidgets)
+│   └── uirapuru_campaign_report.ipynb   # Relatório dos dados gravados
+├── docs/                       # INSTALLATION, SCPI_COMMANDS, INDEX, history/
+├── examples/                   # Scripts legados (demo.py, standard_sa_test.py)
+├── pyproject.toml              # Empacotamento + entrada `uirapuru-tests`
+├── requirements.txt
+└── plan.md                     # Plano do projeto
 ```
 
 ## 🚀 Como Usar
@@ -101,7 +118,7 @@ print(vswr.max_vswr, vswr.min_return_loss_db)
 client.disconnect()
 ```
 
-### Executar uma Campanha (CLI genérica)
+### Executar uma Campanha (CLI genérica — click + typer)
 
 O programa é **genérico**: o que será medido vem de um arquivo de campanha
 (JSON) ou de parâmetros — não do código. A partir da raiz do projeto:
@@ -109,21 +126,24 @@ O programa é **genérico**: o que será medido vem de um arquivo de campanha
 ```bash
 python -m src.main                                   # campanha campaigns/uirapuru.json
 python -m src.main --list                            # lista as etapas e sai
+python -m src.main --parts                           # catálogo de componentes
+python -m src.main --layout                          # diagrama Mermaid do setup
 python -m src.main --simulate                        # FieldFox simulado
-python -m src.main --duration 60                     # 60 s de aquisição por etapa
+python -m src.main --duration 60                     # 60 s por etapa SA
+python -m src.main --sweeps 20                       # 20 varreduras nas etapas de cabo
 python -m src.main --only VSWR_cabo_teste,SA_filtro01_load
 python -m src.main --campaign campaigns/outra.json
 python -m src.main --start 2.4e9 --stop 2.5e9 --rbw 1e6 --points 1001
-python -m src.main --vswr-mode NA                   # medidas de cabo em NA
-python -m src.main --no-pause                       # sem pausa entre etapas
+python -m src.main --vswr-mode NA                    # medidas de cabo em NA
+python -m src.main --no-pause                        # sem pausa entre etapas
 python -m src.main --no-figures --no-save --no-check
 python -m src.main --host 192.168.10.150 --port 5025 --timeout 20 -v
-python -m src.main --on-error abort                 # sem perguntar (continue|skip|abort)
+python -m src.main --on-error abort                  # sem perguntar (continue|skip|abort)
 ```
 
-**A campanha nunca avança sozinha.** As etapas envolvem troca física de cabos,
-então entre uma etapa e a seguinte a CLI mostra qual é o próximo teste e espera
-no terminal:
+**A campanha nunca avança sozinha.** A primeira etapa começa logo após a
+verificação SCPI; entre uma etapa e a seguinte a CLI mostra qual é o próximo
+teste e espera no terminal:
 
 ```
 ETAPA 3/13 pronta: SA_filtro02_load  (SA)
@@ -132,9 +152,14 @@ ETAPA 3/13 pronta: SA_filtro02_load  (SA)
   [Enter] iniciar aquisicao    [s] pular etapa    [a] abortar
 ```
 
-`--no-pause` desativa a espera (só use em ensaio/automação). Dentro de cada
-etapa a aquisição roda a **janela inteira** de `duration_sec` (varrendo em
-repetição).
+`--no-pause` desativa a espera (só use em ensaio/automação).
+
+**Janela de aquisição:** cada tipo de etapa tem a sua —
+
+| Etapa | Janela | Como configurar |
+|-------|--------|-----------------|
+| `SA` (espectro) | segundos (`duration_sec`) | `--duration` ou `duration_sec` na etapa/defaults |
+| `VSWR` (cabo, modo CAT) | número de varreduras (`sweeps`) | `--sweeps` ou `sweeps` na etapa/defaults |
 
 As medidas de cabo (etapa `tipo: "VSWR"`) usam o modo **CAT** — o adequado para
 cabos no FieldFox. `--vswr-mode NA` força o modo de rede e `--vswr-mode AUTO`
@@ -174,34 +199,81 @@ Se o instrumento não responder, cai automaticamente no simulador
 {
   "name": "UIRAPURU",
   "description": "Campanha de testes do receptor",
+  "layout": "SA --> CABLE\nCABLE --> FILTER_01\nFILTER_01 --> CHAIN_01",
   "defaults": {
     "start_freq_hz": 960e6, "stop_freq_hz": 1360e6,
-    "rbw_hz": 20000, "vbw_hz": 100000, "num_points": 1001,
-    "duration_sec": 300, "averages": 1, "detector_mode": "POS",
-    "vswr_mode": "CAT"
+    "rbw_hz": 20000, "vbw_hz": 100000, "num_points": 401,
+    "duration_sec": 120, "sweeps": 20,
+    "averages": 1, "detector_mode": "POS", "vswr_mode": "CAT"
   },
   "steps": [
     {
       "label": "VSWR_cabo_teste",
       "tipo": "VSWR",
       "descricao": "VSWR cabo de teste",
+      "component": "CABLE",
       "pass_criteria": {"max_vswr": 2.0, "min_return_loss_db": 9.5}
     },
     {
       "label": "SA_filtro01_load",
       "tipo": "SA",
       "descricao": "SA: filtro01 + load",
-      "duration_sec": 600
+      "component": "FILTER_01",
+      "duration_sec": 120
     }
   ]
 }
 ```
 
-- `tipo`: `"SA"` (espectro) ou `"VSWR"` (pior caso na faixa);
+- `tipo`: `"SA"` (espectro, janela em segundos) ou `"VSWR"` (cabo, janela em
+  varreduras);
+- `component` (opcional): label de `data/parts.json` medido pela etapa — é o que
+  permite comparar execuções do **mesmo componente**;
+- `layout` (opcional): encadeamento dos componentes para o diagrama Mermaid;
 - qualquer chave de `defaults` pode ser sobrescrita dentro da etapa;
 - `pass_criteria` é opcional (SA aceita `min_peak_dbm`, `max_peak_dbm`,
   `min_avg_dbm`, `max_avg_dbm`);
 - `dev` (opcional) descreve o DUT **apenas para o simulador**.
+
+### Componentes (`data/parts.json`)
+
+Catálogo das peças do setup, com valores de datasheet e medidos:
+
+```json
+{
+  "label": "FILTER_01", "name": "Phase2 Filter_01", "type": "filter",
+  "model": "Phase2", "RF": "passive",
+  "NominalGain": null, "NominalNF": null, "NominalTemperature": null,
+  "MeasuredGain": -0.165, "MeasuredNF": 0.165, "MeasuredTemp": null,
+  "reference": null
+}
+```
+
+```bash
+python -m src.main --parts     # tabela do catálogo
+python -m src.main --layout    # diagrama Mermaid do setup
+```
+
+O diagrama usa `flowchart` (aceita rótulos com hífen/números) e sai pronto para
+colar em uma célula Mermaid do notebook.
+
+### Fusão de execuções (comparar o mesmo componente)
+
+`src/analysis.py` funde tudo o que está em `data/`, agrupando pelo componente:
+
+```python
+from src.analysis import compare_table, comparable, merge
+from src.parts import load_parts
+
+grupos = merge()                       # agrupa por componente (parts.json)
+print(compare_table(grupos, load_parts()))
+for grupo in comparable(grupos):       # só o que tem >1 execução
+    print(grupo.component, grupo.best, grupo.worst, grupo.spread)
+```
+
+Regra de identidade: se o nome é um **label** do catálogo, só o mesmo label é o
+mesmo componente (`LNA_01_01` ≠ `LNA_01_02`); sem informação de parts, a **mesma
+descrição** (ignorando maiúsculas/espaços) é considerada o mesmo componente.
 
 ### Executar Testes Unitários
 
@@ -220,24 +292,33 @@ python -m unittest src.test_measurements
 
 1. conecta e **verifica os comandos SCPI**;
 2. carrega a campanha e lista as etapas;
-3. a célula da seção 2 executa **uma** etapa: varre o instrumento durante
-   `duration_sec` e **para**, mostrando o próximo teste — rode a célula
+3. a célula da seção 2 executa **uma** etapa (janela em segundos para SA ou em
+   varreduras para cabo) e **para**, mostrando o próximo teste — rode a célula
    novamente para avançar;
 4. a célula "automático" (`CONFIG["auto_run_remaining"] = True`) roda o restante;
 5. resumo, quatro figuras e gravação do relatório.
 
 ```python
 CONFIG["simulate"] = False          # True força o simulador
-CONFIG["duracao"] = 60              # None = duração de cada etapa
-CONFIG["duracao_sim"] = 5.0         # janela usada no simulador
+CONFIG["duracao"] = 60              # None = usa duration_sec da campanha (SA)
+CONFIG["sweeps"] = None             # None = usa sweeps da campanha (cabo)
+CONFIG["vswr_mode"] = "CAT"         # CAT | NA | AUTO
 CONFIG["auto_run_remaining"] = False  # etapa a etapa (padrão)
 ```
 
-Para a bancada:
+### Notebook (painel gráfico)
 
-```python
-CONFIG["duration_sec_hw"] = 300.0             # segundos por medida no hardware
-```
+`notebooks/uirapuru_panel.ipynb` monta um painel com **ipywidgets**:
+
+| Controle | Ação |
+|----------|------|
+| seletor de etapa | escolhe a etapa (as anteriores são marcadas como puladas) |
+| `Executar` | roda a etapa em uma **thread** (o notebook continua respondendo) |
+| `Parar` | interrompe **só** a aquisição em curso, mantendo o parcial |
+| `Pular` / `Abortar` | descarta a próxima etapa / encerra a campanha |
+| barra + log | progresso (varredura/segundos) e histórico das etapas |
+
+É a mesma lógica da CLI, mas com interação gráfica e execução concorrente.
 
 ### Notebook (relatório de uma campanha já gravada)
 
@@ -454,13 +535,28 @@ A suite padrão inclui:
 
 ## 🔄 Próximas Melhorias
 
+- [x] Plotagem gráfica de resultados (matplotlib — `src/figures.py`)
+- [x] Histórico de medições e fusão de datasets (`src/analysis.py`)
+- [x] Catálogo de componentes e layout do setup (`data/parts.json`, `src/layout.py`)
+- [x] CLI com click + typer e execução etapa a etapa
+- [x] Painel gráfico no notebook (`uirapuru_panel.ipynb`)
 - [ ] Suporte para múltiplos canais
-- [ ] Plotagem gráfica de resultados (matplotlib)
 - [ ] Interface web (Flask/FastAPI)
-- [ ] Histórico de medições
 - [ ] Alertas e notificações
 - [ ] Compensação de calibração
 - [ ] Exportação para Excel
+
+## 📦 Repositório
+
+```bash
+git remote -v            # origin  git@github.com:BINGOPB/ReceiverTestSuite.git
+git push -u origin main
+```
+
+O que é versionado: `src/`, `campaigns/`, `notebooks/`, `docs/`, `examples/`,
+`data/parts.json`, `pyproject.toml`, `requirements.txt`, `config.ini`, `setup.sh`.
+As medidas geradas (`data/SA`, `data/VSWR`, `data/CAT`) ficam fora do git
+(veja `.gitignore`).
 
 ## 📞 Suporte
 

@@ -189,3 +189,23 @@ DC_BLOCK_MEASURED_NF_DB = 0.181
 
 FILTER_MEASURED_GAIN_DB = -0.165
 FILTER_MEASURED_NF_DB = 0.165
+
+---
+
+## CONCLUÍDO — itens 1 a 9 (2026-10-20)
+
+| # | Item | Como ficou |
+|---|------|------------|
+| 1 | Limpar raiz | raiz com `README.md`, `plan.md`, `requirements.txt`, `config.ini`, `setup.sh`, `pyproject.toml`, `.gitignore`, `src/`, `campaigns/`, `data/`, `docs/`, `examples/`, `notebooks/`. Docs antigos em `docs/history/`; scripts legados em `examples/` (com o `sys.path` corrigido). |
+| 2 | Repositório git | `git init` + primeiro commit (41 arquivos), `.gitignore` (venv, caches, medidas geradas) e `pyproject.toml` (pacote `receiver-test-suite`, entrada `uirapuru-tests = src.main:app`). Remote `origin` = `git@github.com:BINGOPB/ReceiverTestSuite.git`. |
+| 3 | `data/parts.json` | 20 componentes com `label, name, type, model, RF, NominalGain, NominalNF, NominalTemperature, MeasuredGain, MeasuredNF, MeasuredTemp, reference`. Leitor em `src/parts.py` (`load_parts`, `describe`, `same_component`, `component_key`). CLI: `--parts`. |
+| 4 | CAT sem gravar / timeout | resolvido: o problema era o `*OPC?` expirando e o `-213 Init ignored` abortando a etapa. Correções: timeout adaptativo, `resync()` após expirar, `-213` tolerado e traço inválido relido. Validado em 60 s de CAT (92 varreduras, sem avisos) e gravação de CSV+JSON confirmada. |
+| 5 | duração OU varreduras | `MeasurementConfig.sweeps`; etapa **SA** usa `duration_sec` e etapa **cabo** usa `sweeps` (validação em `CampaignStep.to_config`, erro se misturar). CLI `--sweeps`. Campanha padrão: 120 s (SA) / 20 varreduras (cabo). |
+| 6 | layout no manifesto | campo `layout` na campanha (`SA --> CABLE; CABLE --> FILTER_01`); `src/layout.py` gera `flowchart` Mermaid com os labels do `parts.json` e avisa labels fora do catálogo. CLI: `--layout`; notebook de relatório renderiza o diagrama. |
+| 7 | CLI com click+typer | `src/main.py` reescrito com `typer` (todos os parâmetros anteriores + `--sweeps`, `--layout`, `--parts`, `--pause/--no-pause`). A **primeira etapa começa** após a verificação SCPI; `Stop this test and Continue / Skip / Abort` aparecem quando o operador interrompe (Ctrl+C) ou a etapa falha. Entre etapas o terminal espera a troca de cabos. |
+| 8 | notebook com painel | `notebooks/uirapuru_panel.ipynb`: `ipywidgets` com seletor de etapa, `Executar` (thread), `Parar`, `Pular`, `Abortar`, barra de progresso e log. Execução concorrente: o notebook continua respondendo durante a aquisição. |
+| 9 | relatório + fusão | `src/analysis.py` funde as medidas de `data/` agrupando pelo **componente** (`component` da etapa; sem parts, a descrição é a identidade). Notebook de relatório ganhou as seções "Fusão de execuções" (`compare_table`, `runs_table`) e "Layout da observação". Etapas da campanha já declaram `component`. |
+
+Validação: `81 testes passando`, CLI simulada ponta a ponta (`--sweeps 3` + `--duration 2`),
+notebooks de testes/painel/relatório executados sem erro, verificação SCPI `OK` no
+hardware com fila de erros vazia.
