@@ -137,8 +137,7 @@ def latest_report(
         if any(
             not medida.get("pulado")
             and (
-                medida.get("max_vswr") is not None
-                or medida.get("pico_dbm") is not None
+                medida.get("max_vswr") is not None or medida.get("pico_dbm") is not None
             )
             for medida in medidas
         ):
