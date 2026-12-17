@@ -115,7 +115,7 @@ CABOS EM CAT + ESPERA PELO OPERADOR (2026-10-20)
 Estamos quase lá, mas ainda temos uns parafusos soltos para apertar.
 
 1. Limpar raiz do projeto
-2. Preparar para git repository na organização BINGOPB ReceiverTestSuite
+2. Preparar para git repository na organização BINGO-PB pyFieldFox
 3. Incluir um parts.json em data/ com as especificações dos componentes
 label, type, model, RF (passive|active), NominalGain, NominalNF, NominalTemperature, MeasuredGain, MeasuredNF, MeasuredTemp, reference (URL to datasheet)
 4. Medidas no modo CAT não estão sendo geradas, parece problema com timeout.
@@ -197,7 +197,7 @@ FILTER_MEASURED_NF_DB = 0.165
 | # | Item | Como ficou |
 |---|------|------------|
 | 1 | Limpar raiz | raiz com `README.md`, `plan.md`, `requirements.txt`, `config.ini`, `setup.sh`, `pyproject.toml`, `.gitignore`, `src/`, `campaigns/`, `data/`, `docs/`, `examples/`, `notebooks/`. Docs antigos em `docs/history/`; scripts legados em `examples/` (com o `sys.path` corrigido). |
-| 2 | Repositório git | `git init` + primeiro commit (41 arquivos), `.gitignore` (venv, caches, medidas geradas) e `pyproject.toml` (pacote `receiver-test-suite`, entrada `uirapuru-tests = src.main:app`). Remote `origin` = `git@github.com:BINGOPB/ReceiverTestSuite.git`. |
+| 2 | Repositório git | `git init` + primeiro commit (41 arquivos), `.gitignore` (venv, caches, medidas geradas) e `pyproject.toml` (pacote `pyFieldFox`, entrada `uirapuru-tests = src.main:app`). Remote `origin` = `git@github.com:BINGO-PB/pyFieldFox.git`. |
 | 3 | `data/parts.json` | 20 componentes com `label, name, type, model, RF, NominalGain, NominalNF, NominalTemperature, MeasuredGain, MeasuredNF, MeasuredTemp, reference`. Leitor em `src/parts.py` (`load_parts`, `describe`, `same_component`, `component_key`). CLI: `--parts`. |
 | 4 | CAT sem gravar / timeout | resolvido: o problema era o `*OPC?` expirando e o `-213 Init ignored` abortando a etapa. Correções: timeout adaptativo, `resync()` após expirar, `-213` tolerado e traço inválido relido. Validado em 60 s de CAT (92 varreduras, sem avisos) e gravação de CSV+JSON confirmada. |
 | 5 | duração OU varreduras | `MeasurementConfig.sweeps`; etapa **SA** usa `duration_sec` e etapa **cabo** usa `sweeps` (validação em `CampaignStep.to_config`, erro se misturar). CLI `--sweeps`. Campanha padrão: 120 s (SA) / 20 varreduras (cabo). |

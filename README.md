@@ -1,4 +1,6 @@
-# RF Receiver Test Automation System
+# pyFieldFox
+
+**RF Receiver Test Automation System** — campanha de testes de receptor RF com FieldFox N9912A via SCPI.
 
 Aplicação para automatizar testes de receptor RF com analisador de espectro **Keysight FieldFox N9912A** via SCPI (LAN).
 
@@ -38,7 +40,7 @@ Aplicação para automatizar testes de receptor RF com analisador de espectro **
 ## 📁 Estrutura do Projeto
 
 ```
-receiver/
+pyFieldFox/
 ├── src/
 │   ├── scpi_client.py          # Cliente SCPI + construtor de comandos
 │   ├── fieldfox_sim.py         # FieldFox simulado (sem hardware)
@@ -78,7 +80,7 @@ receiver/
 ### Instalação
 
 ```bash
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 pip install -r requirements.txt  # se houver
 ```
 
@@ -282,7 +284,7 @@ descrição** (ignorando maiúsculas/espaços) é considerada o mesmo componente
 ### Executar Testes Unitários
 
 ```bash
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 .venv/bin/python -m pytest src/test_measurements.py -v
 # ou
 python -m unittest src.test_measurements
@@ -525,7 +527,7 @@ Para descobrir o IP do equipamento:
 
 ## 📝 Resultados
 
-Os resultados são salvos em `/share/public/receiver/data/`:
+Os resultados são salvos em `/share/public/pyFieldFox/data/`:
 
 ### Formato CSV (Medições)
 ```
@@ -576,7 +578,7 @@ A suite padrão inclui:
 ## 📦 Repositório
 
 ```bash
-git remote -v            # origin  git@github.com:BINGOPB/ReceiverTestSuite.git
+git remote -v            # origin  git@github.com:BINGO-PB/pyFieldFox.git
 git push -u origin main
 ```
 
@@ -595,3 +597,7 @@ Para dúvidas sobre:
 ---
 
 **Desenvolvido para automação de testes RF com Keysight FieldFox N9912A**
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).

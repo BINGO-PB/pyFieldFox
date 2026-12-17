@@ -11,7 +11,7 @@ python --version  # Deve ser 3.8 ou superior
 ## 2️⃣ Instalar Dependências
 
 ```bash
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 pip install -r requirements.txt
 ```
 
@@ -151,7 +151,7 @@ python -c "from src import __version__; print(__version__)"
 
 ```bash
 # Terminal 1: Setup
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 pip install -r requirements.txt > /dev/null 2>&1
 
 # Terminal 2: Demo

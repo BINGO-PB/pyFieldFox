@@ -12,7 +12,7 @@
 ### 1. Clonar ou Descarregar o Projeto
 
 ```bash
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 ```
 
 ### 2. Criar Ambiente Virtual (Recomendado)
@@ -93,7 +93,7 @@ PORT = 5025
 ### Executar Demonstração
 
 ```bash
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 python demo.py
 ```
 
@@ -165,7 +165,7 @@ jupyter notebook notebooks/example_usage.ipynb
 ## Estrutura de Diretórios
 
 ```
-receiver/
+pyFieldFox/
 ├── src/                          # Código-fonte
 │   ├── __init__.py
 │   ├── scpi_client.py            # Cliente SCPI
@@ -232,7 +232,7 @@ Socket é built-in no Python. Se o erro persiste, reinstale Python.
 **Solução:**
 ```bash
 # Certifique-se de estar no diretório correto
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 
 # Adicione ao PYTHONPATH
 export PYTHONPATH="${PYTHONPATH}:$(pwd)/src"

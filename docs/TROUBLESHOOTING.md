@@ -237,7 +237,7 @@ PermissionError: [Errno 13] Permission denied: '/data/SA/...'
 **Solução**: Verificar permissões
 
 ```bash
-chmod -R 777 /share/public/receiver/data/
+chmod -R 777 /share/public/pyFieldFox/data/
 ```
 
 ---

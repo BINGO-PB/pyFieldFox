@@ -45,7 +45,7 @@ suite.disconnect()
 ## Estrutura de Diretórios
 
 ```
-receiver/
+pyFieldFox/
 ├── src/              # Módulos Python
 ├── docs/             # Documentação técnica
 ├── notebooks/        # Jupyter notebooks

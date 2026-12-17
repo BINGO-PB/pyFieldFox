@@ -128,7 +128,7 @@ Módulos Testados:
 
 ### Instalação Rápida
 ```bash
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 pip install -r requirements.txt
 python demo.py  # Demonstração com mock
 ```

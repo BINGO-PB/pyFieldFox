@@ -3,13 +3,13 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "receiver-test-suite"
+name = "pyFieldFox"
 version = "1.0.0"
-description = "Campanha de testes de receptor de RF com FieldFox N9912A via SCPI"
+description = "pyFieldFox — campanha de testes de receptor de RF com FieldFox N9912A via SCPI"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Proprietary" }
-authors = [{ name = "BINGOPB" }]
+license = { text = "MIT" }
+authors = [{ name = "BINGO-PB" }]
 keywords = ["scpi", "fieldfox", "vswr", "spectrum", "receiver", "rf"]
 dependencies = [
     "typer>=0.12",
@@ -24,9 +24,12 @@ dev = ["pytest>=7.0", "pytest-cov>=4.0"]
 
 [project.scripts]
 uirapuru-tests = "src.main:app"
+pyfieldfox = "src.main:app"
 
 [project.urls]
-Homepage = "https://github.com/BINGOPB/ReceiverTestSuite"
+Homepage = "https://github.com/BINGO-PB/pyFieldFox"
+Repository = "https://github.com/BINGO-PB/pyFieldFox"
+"Bug Tracker" = "https://github.com/BINGO-PB/pyFieldFox/issues"
 
 [tool.setuptools]
 packages = ["src"]

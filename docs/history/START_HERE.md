@@ -10,7 +10,7 @@ Este projeto fornece uma **solução completa e pronta para usar** para automaç
 
 ```bash
 # 1. Instalar
-cd /share/public/receiver
+cd /share/public/pyFieldFox
 pip install -r requirements.txt
 
 # 2. Testar
@@ -76,7 +76,7 @@ jupyter notebook notebooks/example_usage.ipynb
 ## 📂 Estrutura do Projeto
 
 ```
-receiver/
+pyFieldFox/
 ├── src/                      # Código-fonte
 │   ├── scpi_client.py       # 🔌 Comunicação com FieldFox
 │   ├── measurements.py      # 📊 Medições (VSWR, S21, SA)
