@@ -28,6 +28,8 @@ notebooks/**/*.ipynb_checkpoints/
 data/SA/
 data/VSWR/
 data/CAT/
+data/YFACTOR/
+data/receiver_chains_summary.json
 data/S21/
 data/parts_backup_*.json
 
@@ -35,3 +37,22 @@ data/parts_backup_*.json
 .DS_Store
 *.swp
 *~
+
+# Overleaf Connect
+.overleafconnect
+*.aux
+*.log
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+*.bbl
+*.blg
+*.out
+*.toc
+*.pdf
+*.nav
+*.snm
+*.vrb
+*.lot
+*.lof
+%OUTDIR%/

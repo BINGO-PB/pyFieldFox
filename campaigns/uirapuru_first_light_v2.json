@@ -1,0 +1,372 @@
+{
+    "name": "UIRAPURU",
+    "description": "Campanha de testes do receptor UIRAPURU (960-1360 MHz)",
+    "layout": "SA --> CABLE\nCABLE --> FILTER_01\nFILTER_01 --> CABLE_01\nCABLE_01 --> CHAIN_01\nCHAIN_01 --> LOAD50",
+    "defaults": {
+        "start_freq_hz": 960000000.0,
+        "stop_freq_hz": 1360000000.0,
+        "rbw_hz": 2000000,
+        "vbw_hz": 5000,
+        "duration_sec": 300,
+        "sweeps": 20,
+        "averages": 1,
+        "detector_mode": "POS",
+        "vswr_mode": "CAT",
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+    },
+    "steps": [
+        {
+            "label": "SA_Y_measure_noise_source_HOT",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_noise_source_HOT",
+            "component": "NOISE_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_noise_source_COLD",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_noise_source_COLD",
+            "component": "NOISE_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_RFI_chain_HOT",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_RFI_chain_HOT",
+            "component": "RFI_CHAIN_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_RFI_chain_WARM",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_RFI_chain_WARM",
+            "component": "RFI_CHAIN_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+               {
+            "label": "SA_Y_measure_RFI_chain_COLD",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_RFI_chain_COLD",
+            "component": "RFI_CHAIN_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+                       {
+            "label": "SA_Y_measure_chain01_COLD",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_chain01_COLD",
+            "component": "CHAIN_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_chain01_HOT",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_chain01_HOT",
+            "component": "CHAIN_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_chain01_WARM",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_chain01_WARM",
+            "component": "CHAIN_01",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_chain02_COLD",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_chain02_COLD",
+            "component": "CHAIN_02",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_chain02_WARM",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_chain02_WARM",
+            "component": "CHAIN_02",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        },
+        {
+            "label": "SA_Y_measure_chain02_HOT",
+            "tipo": "SA",
+            "descricao": "SA_Y_measure_chain02_HOT",
+            "component": "CHAIN_02",
+            "dev": {
+                "kind": "bandpass",
+                "f0": 1150000000.0,
+                "bw": 320000000.0,
+                "il_db": 2.2,
+                "ripple_db": 0.5,
+                "reject_db": 50.0,
+                "floor_dbm": -96.0,
+                "tones": [
+                    [
+                        1000000000.0,
+                        20.0,
+                        6000000.0
+                    ],
+                    [
+                        1210000000.0,
+                        10.0,
+                        4000000.0
+                    ],
+                    [
+                        1330000000.0,
+                        7.0,
+                        3000000.0
+                    ]
+                ]
+            }
+        }
+    ]
+}

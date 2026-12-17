@@ -54,8 +54,10 @@ from src import figures, report
 from src import layout as layout_mod
 from src import parts as parts_mod
 from src.campaign import DEFAULT_CAMPAIGN, Campaign, CampaignRunner
+from src.config import load_config
 from src.measurements import Measurements
-from src.scpi_client import SCPIClient, SCPIConfig
+from src.scpi_client import SCPIClient
+from src.session import Settings, open_session
 
 logger = logging.getLogger("campanha")
 DATA_DIR = ROOT / "data"
@@ -70,28 +72,6 @@ app = typer.Typer(
 # ---------------------------------------------------------------------------
 # apoio
 # ---------------------------------------------------------------------------
-def load_config(path: Path) -> dict:
-    """Le o config.ini (chave = valor, sem secoes)."""
-    values: dict = {}
-    if not path.exists():
-        return values
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        value = value.split("#")[0].strip()
-        try:
-            number = float(value)
-            inteiro = (
-                number.is_integer() and "." not in value and "e" not in value.lower()
-            )
-            values[key.strip()] = int(number) if inteiro else number
-        except ValueError:
-            values[key.strip()] = value.strip('"').strip("'")
-    return values
-
-
 def connect(
     host: str | None,
     port: int | None,
@@ -102,31 +82,26 @@ def connect(
 ) -> tuple[SCPIClient | None, bool, str | None]:
     """Conecta no hardware; se nao houver resposta, usa o simulador."""
     cfg = cfg or {}
-    host = host or str(cfg.get("HOST", "192.168.10.150"))
-    port = int(port or cfg.get("PORT", 5025))
-    timeout = float(timeout or cfg.get("TIMEOUT", 10.0))
-
-    if not simulate:
-        client = SCPIClient(SCPIConfig(host=host, port=port, timeout=timeout))
-        client.set_timeout(min(timeout, 3.0))
-        if client.connect() and client.get_idn():
-            client.set_timeout(timeout)
-            idn = client.get_idn()
-            print(f"Instrumento: {idn}  ({host}:{port})")
-            return client, False, idn
-        client.disconnect()
-        if not fallback:
-            print(f"Sem resposta do FieldFox em {host}:{port} (use --simulate).")
-            return None, False, None
-        print(f"Sem resposta de {host}:{port} - usando o FieldFox simulado.")
-
-    simulado = SCPIClient(
-        SCPIConfig(host="simulado", port=port, timeout=timeout, simulate=True)
+    settings = Settings(
+        host=host or str(cfg.get("HOST", "192.168.10.150")),
+        port=int(port or cfg.get("PORT", 5025)),
+        timeout=float(timeout or cfg.get("TIMEOUT", 10.0)),
     )
-    simulado.connect()
-    idn = simulado.get_idn()
-    print(f"Instrumento: {idn}  (simulado)")
-    return simulado, True, idn
+
+    try:
+        sessao = open_session(settings, simulate=simulate, fallback=fallback)
+    except ConnectionError:
+        print(f"Sem resposta do FieldFox em {settings} (use --simulate).")
+        return None, False, None
+
+    if sessao.simulated and sessao.fallback_reason:
+        print(
+            f"Sem resposta de {settings.host}:{settings.port} - "
+            "usando o FieldFox simulado."
+        )
+    onde = "(simulado)" if sessao.simulated else f"({settings.host}:{settings.port})"
+    print(f"Instrumento: {sessao.idn}  {onde}")
+    return sessao.client, sessao.simulated, sessao.idn
 
 
 def perguntar_acao(outcome, politica: str = "ask") -> str:
@@ -168,7 +143,7 @@ def print_steps(campanha: Campaign) -> None:
     print(f"\nCampanha '{campanha.name}' - {campanha.description}")
     print(f"{len(campanha.steps)} etapas ({campanha.source}):\n")
     print(
-        f"{'#':>2}  {'ETAPA':<32}{'TIPO':<6}{'FAIXA':<18}{'JANELA':>12}  "
+        f"{'#':>2}  {'ETAPA':<32}{'TIPO':<8}{'FAIXA':<18}{'JANELA':>12}  "
         f"{'COMPONENTE':<16}  DESCRICAO"
     )
     print("-" * 118)
@@ -177,12 +152,14 @@ def print_steps(campanha: Campaign) -> None:
         faixa = f"{config.start_freq_hz / 1e6:.0f}-{config.stop_freq_hz / 1e6:.0f} MHz"
         if config.sweeps:
             janela = f"{config.sweeps} x varredura"
+        elif step.tipo == "YFACTOR" and config.duration_sec:
+            janela = f"{config.duration_sec:.0f} s x 2"
         elif config.duration_sec:
             janela = f"{config.duration_sec:.0f} s"
         else:
             janela = "1 varredura"
         print(
-            f"{indice:>2}  {step.label:<32}{step.tipo:<6}{faixa:<18}{janela:>11}  "
+            f"{indice:>2}  {step.label:<32}{step.tipo:<8}{faixa:<18}{janela:>11}  "
             f"{step.component or '-':<16}  {step.descricao}"
         )
 
@@ -393,13 +370,8 @@ def main(
     ultimo_progresso = [-1e9]
 
     def ao_terminar_etapa(outcome) -> None:
-        if outcome.skipped:
-            status = "SKIP"
-        else:
-            status = (
-                "" if outcome.passed is None else ("PASS" if outcome.passed else "FAIL")
-            )
-        print(f"[{status:<4}] {outcome.describe()}", flush=True)
+        # status: PASS/FAIL = criterio; ERRO = falha de aquisicao
+        print(f"[{outcome.status:<6}] {outcome.describe()}", flush=True)
         ultimo_progresso[0] = -1e9
 
     def ao_progredir(indice: int, decorrido: float, restante: float) -> None:
@@ -414,6 +386,25 @@ def main(
 
     runner.on_step = ao_terminar_etapa
     runner.progress = ao_progredir
+
+    def esperar_fonte_fria() -> None:
+        """Entre as duas fases do Y-factor: operador desliga a fonte."""
+        print(
+            "    >> desligue a fonte de ruido (OFF) e pressione ENTER "
+            "para medir a carga fria...",
+            flush=True,
+        )
+        if sys.stdin.isatty():
+            try:
+                input()
+            except EOFError:
+                pass
+
+    def avisar_fase(texto: str) -> None:
+        print(f"    .. {texto}", flush=True)
+
+    runner.wait_for_cold = esperar_fonte_fria
+    runner.on_phase = avisar_fase
 
     # a campanha nunca avanca sozinha: entre etapas o operador precisa
     # trocar os cabos e confirmar no terminal
@@ -498,6 +489,12 @@ def main(
             if verificacao is None
             else ("OK" if verificacao.ok else "REVISAR"),
         }
+        ruido = [r for r in runner.results if r.step.tipo == "YFACTOR" and r.result]
+        if ruido:
+            mediana = [r.result.median_system_temp_k for r in ruido]
+            nf = [r.result.median_noise_figure_db for r in ruido]
+            info["t_sys"] = f"{sum(mediana) / len(mediana):.0f} K"
+            info["nf"] = f"{sum(nf) / len(nf):.2f} dB"
 
         if save:
             partes = parts_mod.load_parts()

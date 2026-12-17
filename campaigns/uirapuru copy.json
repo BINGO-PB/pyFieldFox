@@ -1,0 +1,415 @@
+{
+  "name": "UIRAPURU",
+  "description": "Campanha de testes do receptor UIRAPURU (960-1360 MHz)",
+  "layout": "SA --> CABLE\nCABLE --> FILTER_01\nFILTER_01 --> CABLE_01\nCABLE_01 --> CHAIN_01\nCHAIN_01 --> LOAD50",
+  "defaults": {
+    "start_freq_hz": 960000000.0,
+    "stop_freq_hz": 1360000000.0,
+    "rbw_hz": 10000,
+    "vbw_hz": 10000,
+    "duration_sec": 180,
+    "sweeps": 20,
+    "averages": 1,
+    "detector_mode": "POS",
+    "vswr_mode": "CAT",
+    "max_vswr": 2.0,
+    "min_return_loss_db": 9.5
+  },
+  "steps": [
+    {
+      "label": "VSWR_cabo_teste",
+      "tipo": "VSWR",
+      "descricao": "VSWR cabo de teste",
+      "component": "CABLE",
+      "dev": {
+        "kind": "flat",
+        "il_db": 0.9,
+        "floor_dbm": -96.0,
+        "tones": [],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": []
+      },
+      "pass_criteria": {
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+      }
+    },
+    {
+      "label": "SA_filtro01_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro01 + load",
+      "component": "FILTER_01",
+      "dev": {
+        "kind": "bandpass",
+        "f0": 1150000000.0,
+        "bw": 320000000.0,
+        "il_db": 2.2,
+        "ripple_db": 0.5,
+        "reject_db": 50.0,
+        "floor_dbm": -96.0,
+        "tones": [
+          [
+            1000000000.0,
+            20.0,
+            6000000.0
+          ],
+          [
+            1210000000.0,
+            10.0,
+            4000000.0
+          ],
+          [
+            1330000000.0,
+            7.0,
+            3000000.0
+          ]
+        ]
+      }
+    },
+    {
+      "label": "SA_filtro02_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro02 + load",
+      "component": "FILTER_02",
+      "dev": {
+        "kind": "bandpass",
+        "f0": 1800000000.0,
+        "bw": 240000000.0,
+        "il_db": 3.1,
+        "ripple_db": 0.7,
+        "reject_db": 45.0,
+        "floor_dbm": -95.0,
+        "tones": [
+          [
+            980000000.0,
+            18.0,
+            5000000.0
+          ],
+          [
+            1210000000.0,
+            13.0,
+            4000000.0
+          ]
+        ]
+      }
+    },
+    {
+      "label": "VSWR_cabo_longo_01",
+      "tipo": "VSWR",
+      "descricao": "VSWR: cabo longo 01",
+      "component": "CABLE_01",
+      "dev": {
+        "kind": "flat",
+        "il_db": 1.4,
+        "floor_dbm": -96.0,
+        "tones": [],
+        "vswr_nom": 1.16,
+        "ripple": 0.05,
+        "faults": []
+      },
+      "pass_criteria": {
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+      }
+    },
+    {
+      "label": "VSWR_cabo_longo_02",
+      "tipo": "VSWR",
+      "descricao": "VSWR: cabo longo 02",
+      "component": "CABLE_02",
+      "dev": {
+        "kind": "flat",
+        "il_db": 1.6,
+        "floor_dbm": -96.0,
+        "tones": [],
+        "vswr_nom": 1.22,
+        "ripple": 0.06,
+        "faults": [
+          [
+            1100000000.0,
+            0.3,
+            8000000.0
+          ]
+        ]
+      },
+      "pass_criteria": {
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+      }
+    },
+    {
+      "label": "VSWR_cabo_longo_03",
+      "tipo": "VSWR",
+      "descricao": "VSWR: cabo longo 03",
+      "component": "CABLE_03",
+      "dev": {
+        "kind": "flat",
+        "il_db": 1.5,
+        "floor_dbm": -96.0,
+        "tones": [],
+        "vswr_nom": 1.19,
+        "ripple": 0.05,
+        "faults": [
+          [
+            1280000000.0,
+            0.28,
+            7000000.0
+          ]
+        ]
+      },
+      "pass_criteria": {
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+      }
+    },
+    {
+      "label": "VSWR_cabo_longo_04",
+      "tipo": "VSWR",
+      "descricao": "VSWR: cabo longo 04",
+      "component": "CABLE_04",
+      "dev": {
+        "kind": "flat",
+        "il_db": 1.7,
+        "floor_dbm": -96.0,
+        "tones": [],
+        "vswr_nom": 1.25,
+        "ripple": 0.06,
+        "faults": [
+          [
+            1020000000.0,
+            0.32,
+            9000000.0
+          ]
+        ]
+      },
+      "pass_criteria": {
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+      }
+    },
+    {
+      "label": "SA_filtro01_cabo01_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro01 + cabo01 + load",
+      "dev": {
+        "kind": "bandpass",
+        "il_db": 3.6,
+        "floor_dbm": -96.0,
+        "tones": [
+          [
+            1000000000.0,
+            20.0,
+            6000000.0
+          ],
+          [
+            1210000000.0,
+            10.0,
+            4000000.0
+          ],
+          [
+            1330000000.0,
+            7.0,
+            3000000.0
+          ]
+        ],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": [],
+        "f0": 1150000000.0,
+        "bw": 320000000.0,
+        "reject_db": 50.0,
+        "ripple_db": 0.5
+      }
+    },
+    {
+      "label": "SA_filtro01_cabo03_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro01 + cabo03 + load",
+      "dev": {
+        "kind": "bandpass",
+        "il_db": 3.7,
+        "floor_dbm": -96.0,
+        "tones": [
+          [
+            1000000000.0,
+            20.0,
+            6000000.0
+          ],
+          [
+            1210000000.0,
+            10.0,
+            4000000.0
+          ],
+          [
+            1330000000.0,
+            7.0,
+            3000000.0
+          ]
+        ],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": [
+          [
+            1280000000.0,
+            0.28,
+            7000000.0
+          ]
+        ],
+        "f0": 1150000000.0,
+        "bw": 320000000.0,
+        "reject_db": 50.0,
+        "ripple_db": 0.5
+      }
+    },
+    {
+      "label": "SA_filtro02_cabo02_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro02 + cabo02 + load",
+      "dev": {
+        "kind": "bandpass",
+        "il_db": 4.7,
+        "floor_dbm": -95.0,
+        "tones": [
+          [
+            980000000.0,
+            18.0,
+            5000000.0
+          ],
+          [
+            1210000000.0,
+            13.0,
+            4000000.0
+          ]
+        ],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": [
+          [
+            1100000000.0,
+            0.3,
+            8000000.0
+          ]
+        ],
+        "f0": 1800000000.0,
+        "bw": 240000000.0,
+        "reject_db": 45.0,
+        "ripple_db": 0.7
+      }
+    },
+    {
+      "label": "SA_filtro02_cabo04_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro02 + cabo04 + load",
+      "dev": {
+        "kind": "bandpass",
+        "il_db": 4.8,
+        "floor_dbm": -95.0,
+        "tones": [
+          [
+            980000000.0,
+            18.0,
+            5000000.0
+          ],
+          [
+            1210000000.0,
+            13.0,
+            4000000.0
+          ]
+        ],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": [
+          [
+            1020000000.0,
+            0.32,
+            9000000.0
+          ]
+        ],
+        "f0": 1800000000.0,
+        "bw": 240000000.0,
+        "reject_db": 45.0,
+        "ripple_db": 0.7
+      }
+    },
+    {
+      "label": "SA_filtro01_cabo01_BOX01_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro01 + cabo01 + BOX01 + load",
+      "dev": {
+        "kind": "bandpass",
+        "il_db": 7.800000000000001,
+        "floor_dbm": -96.0,
+        "tones": [
+          [
+            1000000000.0,
+            20.0,
+            6000000.0
+          ],
+          [
+            1210000000.0,
+            10.0,
+            4000000.0
+          ],
+          [
+            1330000000.0,
+            7.0,
+            3000000.0
+          ],
+          [
+            1150000000.0,
+            5.0,
+            10000000.0
+          ]
+        ],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": [],
+        "f0": 1150000000.0,
+        "bw": 320000000.0,
+        "reject_db": 50.0,
+        "ripple_db": 0.5
+      }
+    },
+    {
+      "label": "SA_filtro02_cabo02_BOX02_load",
+      "tipo": "SA",
+      "descricao": "SA: filtro02 + cabo02 + BOX02 + load",
+      "dev": {
+        "kind": "bandpass",
+        "il_db": 9.7,
+        "floor_dbm": -95.0,
+        "tones": [
+          [
+            980000000.0,
+            18.0,
+            5000000.0
+          ],
+          [
+            1210000000.0,
+            13.0,
+            4000000.0
+          ],
+          [
+            1240000000.0,
+            4.0,
+            18000000.0
+          ]
+        ],
+        "vswr_nom": 1.14,
+        "ripple": 0.05,
+        "faults": [
+          [
+            1100000000.0,
+            0.3,
+            8000000.0
+          ]
+        ],
+        "f0": 1800000000.0,
+        "bw": 240000000.0,
+        "reject_db": 45.0,
+        "ripple_db": 0.7
+      }
+    }
+  ]
+}

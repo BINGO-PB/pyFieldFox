@@ -45,6 +45,9 @@ receiver/
 │   ├── scpi_check.py           # Verificação do plano de comandos SCPI
 │   ├── measurements.py         # Medições (duration_sec ou sweeps)
 │   ├── campaign.py             # Campanha JSON + CampaignRunner
+│   ├── config.py               # Leitura do config.ini (aspas/números)
+│   ├── session.py              # Settings + open_session + gravação/encerramento
+│   ├── panel.py                # Painel ipywidgets (usado pelo notebook)
 │   ├── main.py                 # CLI (click + typer)
 │   ├── parts.py                # Catálogo de componentes (data/parts.json)
 │   ├── layout.py               # Layout da observação -> Mermaid
@@ -61,7 +64,8 @@ receiver/
 ├── notebooks/
 │   ├── uirapuru_receiver_tests.ipynb    # Execução etapa a etapa
 │   ├── uirapuru_panel.ipynb             # Painel gráfico (ipywidgets)
-│   └── uirapuru_campaign_report.ipynb   # Relatório dos dados gravados
+│   ├── uirapuru_campaign_report.ipynb   # Relatório de um relatório salvo
+│   └── uirapuru_report.ipynb            # Report de um dia (SA + VSWR mesclados)
 ├── docs/                       # INSTALLATION, SCPI_COMMANDS, INDEX, history/
 ├── examples/                   # Scripts legados (demo.py, standard_sa_test.py)
 ├── pyproject.toml              # Empacotamento + entrada `uirapuru-tests`
@@ -312,11 +316,17 @@ CONFIG["auto_run_remaining"] = False  # etapa a etapa (padrão)
 
 | Controle | Ação |
 |----------|------|
-| seletor de etapa | escolhe a etapa (as anteriores são marcadas como puladas) |
-| `Executar` | roda a etapa em uma **thread** (o notebook continua respondendo) |
-| `Parar` | interrompe **só** a aquisição em curso, mantendo o parcial |
-| `Pular` / `Abortar` | descarta a próxima etapa / encerra a campanha |
+| `Etapas` (caixa de seleção) | marque **várias** etapas (`Ctrl+clique`); a ordem dos cliques é a ordem de execução |
+| `Fila` | etapas na ordem escolhida; `Subir` / `Descer` / `Remover` / `Limpar` ajustam |
+| `Executar fila` | roda todas as etapas da fila, em sequência, em uma **thread** |
+| `Executar 1` | roda só a primeira pendente da fila (troca de cabos entre etapas) |
+| `Parar` | interrompe **só** a aquisição em curso (mantém o parcial) e encerra a fila |
+| `Pular` / `Abortar` | descarta a próxima da fila / encerra a campanha |
 | barra + log | progresso (varredura/segundos) e histórico das etapas |
+
+A fila pode rodar as etapas fora da ordem do arquivo da campanha e misturar
+`VSWR`, `SA` e `YFACTOR`. Por código: `painel.selecionar("SA_x", "VSWR_y")`
+(nessa ordem), depois `painel.executar()` ou `painel.executar_uma()`.
 
 É a mesma lógica da CLI, mas com interação gráfica e execução concorrente.
 
@@ -333,6 +343,23 @@ que foi gravado em `data/` e monta o relatório.
 4. as mesmas quatro figuras da CLI;
 5. comparação de execuções repetidas do mesmo label (ex.: cabo antes/depois);
 6. exporta `RELATORIO.md` + as figuras em `data/CAT/relatorio_<data>/`.
+
+### Notebook (report de um dia, sem relatório salvo)
+
+`notebooks/uirapuru_report.ipynb` faz o mesmo tipo de análise, mas partindo
+**só dos arquivos de medida** — útil quando a campanha foi conduzida pelo painel
+(que grava cada medida e só escreve o relatório JSON na célula "Encerrar").
+
+1. `load_day_results(campanha, data_dir, DIA)` monta um `StepResult` por arquivo
+   do dia, com o veredito calculado pelos `pass_criteria` da etapa;
+2. carrega **as duas campanhas** do dia (`uirapuru.json` + `uirapuru_with_noise.json`)
+   e as une com `Campaign.combine()` — SA, VSWR e Y-factor no mesmo documento;
+3. resumo, tabela por etapa, figuras de SA, de S11 (dB), de ruído (Y-factor) e o
+   painel final;
+4. `analysis.group_runs` restrito ao dia: compara execuções repetidas do mesmo
+   componente;
+5. exporta `data/CAT/UIRAPURU_<data>.json` + `data/CAT/figuras_<data>/*.png`
+   (`05_ruido_yfactor.png` aparece quando houve medidas de ruído).
 
 A leitura é feita por `src/data_loader.py`, que devolve os mesmos objetos da
 CLI (`StepResult` + `SpectrumResult`/`VSWRTraceResult`) — por isso resumo e
