@@ -1,5 +1,9 @@
 # pyFieldFox
 
+[![CI](https://github.com/BINGO-PB/pyFieldFox/actions/workflows/ci.yml/badge.svg)](https://github.com/BINGO-PB/pyFieldFox/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
+
 **RF Receiver Test Automation System** — campanha de testes de receptor RF com FieldFox N9912A via SCPI.
 
 Aplicação para automatizar testes de receptor RF com analisador de espectro **Keysight FieldFox N9912A** via SCPI (LAN).
