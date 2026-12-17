@@ -69,7 +69,7 @@ pyFieldFox/
 |----------|---------|
 | ImportError | `export PYTHONPATH=src` |
 | Connection refused | Verificar IP e porta do FieldFox |
-| Testes falhando | Rodar de `receiver/` não de `receiver/src/` |
+| Testes falhando | Rodar de `pyFieldFox/` não de `receiver/src/` |
 | Python 3.7 | Upgrade para 3.8+ |
 
 ## Classes Principais
