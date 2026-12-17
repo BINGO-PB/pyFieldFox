@@ -6,6 +6,8 @@ Medidas suportadas
 * SA  - analise de espectro (frequencia x potencia) com max-hold/min-hold/mean
 * CAT - VSWR / return loss ao longo da faixa (traco completo)
 * NA  - S21 (magnitude e fase)
+* YFactor - temperatura de ruido do sistema a partir de duas aquisicoes SA
+  (fonte de ruido ligada = quente; desligada = fria)
 
 Duracao em segundos
 -------------------
@@ -59,6 +61,59 @@ class DetectorMode:
     NORMAL = _DetectorValue("NORM")
 
 
+#: temperatura de referencia padrao (K) usada na figura de ruido
+T0_K = 290.0
+#: constante de Boltzmann (J/K)
+K_BOLTZMANN = 1.380649e-23
+
+
+@dataclass
+class NoiseConfig:
+    """Parametros da medida de ruido (Y-factor).
+
+    A fonte de ruido do laboratorio nao tem ENR de catalogo: a temperatura de
+    excesso ``T_NS`` e' obtida da propria medida de potencia
+    (``P_quente - P_fria = k * RBW * G_path * T_NS``), usando o ganho liquido
+    do caminho entre o conector da fonte e a entrada do analisador.
+    """
+
+    #: temperatura fisica da carga fria (terminacao 50 ohm a temperatura ambiente)
+    t_cold_k: float = T0_K
+    #: ganho liquido (dB) entre a fonte de ruido e a entrada do analisador
+    path_gain_db: float | None = None
+    #: media movel (em pontos) aplicada as curvas de temperatura/NF
+    average_points: int = 1
+    #: temperatura quente (K) conhecida; sobrepoe a estimativa por T_NS
+    t_hot_k: float | None = None
+    #: ENR da fonte (dB), usado quando ``t_hot_k`` nao e' informado
+    enr_db: float | None = None
+
+    def __post_init__(self) -> None:
+        self.t_cold_k = float(self.t_cold_k or T0_K)
+        self.average_points = max(1, int(self.average_points or 1))
+        if self.path_gain_db is not None:
+            self.path_gain_db = float(self.path_gain_db)
+        if self.t_hot_k is not None:
+            self.t_hot_k = float(self.t_hot_k)
+        if self.enr_db is not None:
+            self.enr_db = float(self.enr_db)
+
+    @property
+    def gain_linear(self) -> float | None:
+        if self.path_gain_db is None:
+            return None
+        return 10.0 ** (self.path_gain_db / 10.0)
+
+    @property
+    def hot_temp_k(self) -> float | None:
+        """Temperatura quente (K): ``t_hot_k`` explicita, ENR ou None."""
+        if self.t_hot_k is not None:
+            return self.t_hot_k
+        if self.enr_db is not None:
+            return enr_to_hot_temp(self.enr_db, self.t_cold_k)
+        return None
+
+
 @dataclass
 class MeasurementConfig:
     """Configuracao de varredura de uma medida."""
@@ -79,6 +134,8 @@ class MeasurementConfig:
     #: ``CAT`` (cable & antenna test, o mais adequado para cabos), ``NA`` ou
     #: ``AUTO`` (tenta CAT e cai para NA)
     vswr_mode: str = "CAT"
+    #: parametros da medida de ruido (apenas etapas YFactor)
+    noise: NoiseConfig | None = None
 
     def __post_init__(self) -> None:
         if self.stop_freq_hz < self.start_freq_hz:
@@ -179,6 +236,92 @@ class S21Result:
     duration_sec: float = 0.0
 
 
+@dataclass
+class YFactorResult:
+    """Resultado de uma medida de ruido pelo metodo Y-factor.
+
+    Curvas por frequencia: potencia quente/fria, ``Y`` (linear e dB),
+    temperatura de excesso da fonte (``T_NS``), temperatura do sistema
+    (``T_sys``, referida a entrada do DUT) e figura de ruido.
+    """
+
+    frequencies: list[float]
+    hot_dbm: list[float]
+    cold_dbm: list[float]
+    y_factor: list[float]
+    y_db: list[float]
+    excess_temp_k: list[float]
+    system_temp_k: list[float]
+    noise_figure_db: list[float]
+    rbw_hz: float
+    t_cold_k: float
+    path_gain_db: float | None = None
+    t_hot_k: float | None = None
+    detector_mode: str = "POS"
+    timestamp: float = 0.0
+    sweep_count_hot: int = 0
+    sweep_count_cold: int = 0
+    duration_sec: float = 0.0
+    acquisition_time_s: float = 0.0
+    label: str | None = None
+
+    # -- estatisticas ------------------------------------------------------
+    @property
+    def sweep_count(self) -> int:
+        return int(self.sweep_count_hot) + int(self.sweep_count_cold)
+
+    def _median(self, values: Sequence[float]) -> float:
+        validos = sorted(v for v in values if math.isfinite(v))
+        if not validos:
+            return float("nan")
+        meio = len(validos) // 2
+        if len(validos) % 2:
+            return validos[meio]
+        return 0.5 * (validos[meio - 1] + validos[meio])
+
+    @property
+    def median_system_temp_k(self) -> float:
+        """Temperatura do sistema (K), robusta a bin com tom/espurio."""
+        return self._median(self.system_temp_k)
+
+    @property
+    def mean_system_temp_k(self) -> float:
+        validos = [v for v in self.system_temp_k if math.isfinite(v)]
+        return sum(validos) / len(validos) if validos else float("nan")
+
+    @property
+    def max_system_temp_k(self) -> float:
+        validos = [v for v in self.system_temp_k if math.isfinite(v)]
+        return max(validos) if validos else float("nan")
+
+    @property
+    def freq_at_max_system_temp_hz(self) -> float:
+        melhor, achado = None, 0.0
+        for freq, valor in zip(self.frequencies, self.system_temp_k):
+            if not math.isfinite(valor):
+                continue
+            if melhor is None or valor > melhor:
+                melhor, achado = valor, freq
+        return achado
+
+    @property
+    def median_noise_figure_db(self) -> float:
+        return self._median(self.noise_figure_db)
+
+    @property
+    def mean_noise_figure_db(self) -> float:
+        validos = [v for v in self.noise_figure_db if math.isfinite(v)]
+        return sum(validos) / len(validos) if validos else float("nan")
+
+    @property
+    def median_excess_temp_k(self) -> float:
+        return self._median(self.excess_temp_k)
+
+    @property
+    def median_y_db(self) -> float:
+        return self._median(self.y_db)
+
+
 # ---------------------------------------------------------------------------
 # Conversoes
 # ---------------------------------------------------------------------------
@@ -196,6 +339,109 @@ def return_loss_to_vswr(return_loss_db: float) -> float:
     """Perda de retorno (dB, positiva) -> VSWR."""
     gamma = 10.0 ** (-abs(return_loss_db) / 20.0)
     return (1.0 + gamma) / (1.0 - gamma) if gamma < 1.0 else 999.0
+
+
+def dbm_to_watt(dbm: float) -> float:
+    """Potencia em dBm -> watt."""
+    return 10.0 ** ((dbm - 30.0) / 10.0)
+
+
+def watt_to_dbm(watt: float) -> float:
+    """Potencia em watt -> dBm."""
+    return 10.0 * math.log10(max(float(watt), 1e-30)) + 30.0
+
+
+def enr_to_hot_temp(enr_db: float, t0_k: float = T0_K) -> float:
+    """ENR da fonte de ruido (dB) -> temperatura quente (K).
+
+    ``ENR = (T_hot - T0) / T0`` -> ``T_hot = T0 * (1 + 10**(ENR/10))``
+    """
+    return t0_k * (1.0 + 10.0 ** (float(enr_db) / 10.0))
+
+
+def _moving_average(values: Sequence[float], points: int) -> list[float]:
+    """Media movel centrada, ignorando pontos nao finitos."""
+    n = max(1, int(points))
+    if n <= 1 or not values:
+        return list(values)
+    meia = n // 2
+    saida: list[float] = []
+    for index in range(len(values)):
+        janela = [
+            v
+            for v in values[max(0, index - meia) : index + meia + 1]
+            if math.isfinite(v)
+        ]
+        saida.append(sum(janela) / len(janela) if janela else float("nan"))
+    return saida
+
+
+def yfactor_temperatures(
+    hot_dbm: Sequence[float],
+    cold_dbm: Sequence[float],
+    rbw_hz: float,
+    noise: NoiseConfig | None = None,
+) -> dict[str, list[float]]:
+    """Converte as potencias quente/fria em Y, T_sys e figura de ruido.
+
+    Relacoes usadas (potencias lineares, T em kelvin)::
+
+        Y       = P_hot / P_cold
+        T_NS    = (P_hot - P_cold) / (k * RBW * G_path)
+        T_sys   = T_NS / (Y - 1) - T_cold
+        NF(dB)  = 10*log10(1 + T_sys / T0)
+
+    ``T_NS`` tambem pode vir de ``t_hot_k``/``enr_db`` (``T_NS = T_hot - T_cold``).
+    """
+    cfg = noise or NoiseConfig()
+    t_cold = cfg.t_cold_k
+    ganho = cfg.gain_linear
+    t_hot = cfg.hot_temp_k
+    if t_hot is None and ganho is None:
+        raise ValueError(
+            "Y-factor sem referencia de temperatura quente: informe "
+            "path_gain_db (e RBW) ou t_hot_k/enr_db"
+        )
+    if t_hot is not None:
+        t_ns_ref: float | None = float(t_hot) - t_cold
+    else:
+        t_ns_ref = None
+
+    y_lin: list[float] = []
+    y_db: list[float] = []
+    t_ns: list[float] = []
+    t_sys: list[float] = []
+    nf: list[float] = []
+
+    for quente, fria in zip(hot_dbm, cold_dbm):
+        p_hot = dbm_to_watt(quente)
+        p_cold = max(dbm_to_watt(fria), 1e-30)
+        razao = p_hot / p_cold
+        excesso = p_hot - dbm_to_watt(fria)
+        if t_ns_ref is not None:
+            temp_excesso = t_ns_ref
+        else:
+            temp_excesso = max(excesso, 0.0) / (K_BOLTZMANN * rbw_hz * ganho)
+        y_lin.append(razao)
+        y_db.append(10.0 * math.log10(razao) if razao > 0 else float("nan"))
+        t_ns.append(temp_excesso)
+        if not math.isfinite(razao) or razao <= 1.0 + 1e-9:
+            t_sys.append(float("nan"))
+            nf.append(float("nan"))
+            continue
+        temp_sistema = temp_excesso / (razao - 1.0) - t_cold
+        t_sys.append(temp_sistema)
+        base = 1.0 + temp_sistema / T0_K
+        nf.append(10.0 * math.log10(base) if base > 0 else float("nan"))
+
+    pontos = cfg.average_points
+    return {
+        "y_factor": y_lin,
+        "y_db": _moving_average(y_db, pontos),
+        "excess_temp_k": _moving_average(t_ns, pontos),
+        "system_temp_k": _moving_average(t_sys, pontos),
+        "noise_figure_db": _moving_average(nf, pontos),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +466,11 @@ class Measurements:
         self._trace_command_by_mode: dict[str, str] = {}
         self._detector_command: str | None = None
         self.expected_sweep_time_s: float | None = None
+        #: RBW/VBW que o instrumento informa estar usando (lidos de volta em
+        #: :meth:`_record_bandwidths`). ``None`` quando nao foi possivel ler.
+        #: O resultado gravado usa estes valores, nao os pedidos na config.
+        self.actual_rbw_hz: float | None = None
+        self.actual_vbw_hz: float | None = None
         self.current_mode: str = ""
         #: True depois de trocar de modo: a proxima leitura precisa de uma
         #: varredura descartada, senao o instrumento pode devolver o traco do
@@ -528,7 +779,8 @@ class Measurements:
                 # conflict): nesse caso define o STOP primeiro
                 self._apply([fim], "freq final")
                 self._apply([inicio], "freq inicial")
-            if self.current_mode in ("NA", "CAT"):
+            modo_cabo = self.current_mode in ("NA", "CAT")
+            if modo_cabo:
                 # no modo NA a banda do filtro IF e' ajustada por BWID (IFBW)
                 self._apply(
                     SCPICommandBuilder.ifbw_candidates(config.rbw_hz),
@@ -547,16 +799,12 @@ class Measurements:
                         strict=False,
                     )
             else:
-                self._apply(SCPICommandBuilder.rbw_candidates(config.rbw_hz), "RBW")
-            self._apply(
-                [SCPICommandBuilder.set_number_of_points(config.num_points)],
-                "nº de pontos",
-            )
-            self.hold_mode()
-
-            # VBW, detector e tempo de varredura automatico so' existem no
-            # modo SA do N9912A (em CAT/NA o instrumento devolve -113).
-            if self.current_mode in ("", "SA"):
+                # Em SA o RBW e' acoplado ao span (e o VBW ao RBW) enquanto o
+                # AUTO estiver ligado -- que e' o estado de fabrica. Por isso
+                # o AUTO OFF tem de sair ANTES de escrever os valores: com
+                # AUTO ON o N9912A recalcula a banda ao mudar span/pontos e o
+                # valor pedido na config acabava descartado (a leitura de
+                # volta mostrava outra banda).
                 self._apply(
                     [SCPICommandBuilder.set_rbw_auto(False)],
                     "RBW auto OFF",
@@ -567,6 +815,23 @@ class Measurements:
                     "VBW auto OFF",
                     strict=False,
                 )
+
+            self._apply(
+                [SCPICommandBuilder.set_number_of_points(config.num_points)],
+                "nº de pontos",
+            )
+            self.hold_mode()
+
+            # os valores de banda sao escritos DEPOIS do span e dos pontos:
+            # a mudanca de span/pontos reacopla o RBW enquanto o AUTO nao for
+            # desligado, e mesmo com AUTO OFF o instrumento normaliza/limita
+            # o valor pedido.
+            if not modo_cabo:
+                self._apply(SCPICommandBuilder.rbw_candidates(config.rbw_hz), "RBW")
+
+            # VBW, detector e tempo de varredura automatico so' existem no
+            # modo SA do N9912A (em CAT/NA o instrumento devolve -113).
+            if self.current_mode in ("", "SA"):
                 self._apply(
                     SCPICommandBuilder.vbw_candidates(config.vbw_hz),
                     "VBW",
@@ -584,6 +849,10 @@ class Measurements:
                     "tempo de varredura",
                     strict=False,
                 )
+
+            # unica forma de saber se o instrumento HONROU o pedido: ler de
+            # volta. O resultado gravado passa a usar o valor real.
+            self._record_bandwidths(config)
 
             if verify:
                 self.verify_sweep(config)
@@ -605,14 +874,63 @@ class Measurements:
                 "Varredura configurada: %.3f-%.3f MHz | RBW %.3f kHz | VBW %.3f kHz | %d pontos",
                 config.start_freq_hz / 1e6,
                 config.stop_freq_hz / 1e6,
-                config.rbw_hz / 1e3,
-                config.vbw_hz / 1e3,
+                (self.actual_rbw_hz or config.rbw_hz) / 1e3,
+                (self.actual_vbw_hz or config.vbw_hz) / 1e3,
                 config.num_points,
             )
             return True
         except Exception as exc:
             self.logger.error("Erro na configuracao da varredura: %s", exc)
             return False
+
+    @staticmethod
+    def _as_float(value: Any) -> float | None:
+        """Primeiro numero de uma resposta SCPI (``"2.0E+05,0"`` -> 200000)."""
+        try:
+            return float(str(value).split(",")[0])
+        except (TypeError, ValueError):
+            return None
+
+    def _record_bandwidths(self, config: MeasurementConfig) -> None:
+        """Le de volta RBW/VBW e avisa quando o instrumento nao honrou.
+
+        Sem esta conferencia o programa assumia que a varredura estava na
+        banda pedida: o ``rbw_hz`` gravado no JSON/relatorio/figuras era o da
+        config (nao o do instrumento) e o ``T_sys`` do Y-factor saia errado
+        quando o SA trocava a banda por conta propria (RBW/VBW em AUTO).
+        """
+        self.actual_rbw_hz = None
+        self.actual_vbw_hz = None
+        if not self.available or self.current_mode in ("NA", "CAT"):
+            # em CAT/NA a banda e' o IFBW, conferido por ``read_back_settings``
+            return
+
+        self.actual_rbw_hz = self._as_float(
+            self._query_any(SCPICommandBuilder.rbw_queries())
+        )
+        self.actual_vbw_hz = self._as_float(
+            self._query_any(SCPICommandBuilder.vbw_queries())
+        )
+        for nome, pedido, obtido in (
+            ("RBW", config.rbw_hz, self.actual_rbw_hz),
+            ("VBW", config.vbw_hz, self.actual_vbw_hz),
+        ):
+            if obtido is None:
+                self.logger.warning(
+                    "%s: pedido %.6g Hz, mas o instrumento nao informou a banda "
+                    "em uso (leitura rejeitada neste modo)",
+                    nome,
+                    pedido,
+                )
+                continue
+            if abs(obtido - float(pedido)) > 2e-3 * max(abs(float(pedido)), 1.0):
+                self.logger.warning(
+                    "%s NAO honrado: pedido %.6g Hz, em uso %.6g Hz "
+                    "(o resultado sera' gravado com o valor REAL)",
+                    nome,
+                    pedido,
+                    obtido,
+                )
 
     def read_back_settings(self) -> dict[str, Any]:
         """Le de volta as configuracoes atuais (verificacao SCPI)."""
@@ -624,11 +942,7 @@ class Measurements:
         vbw = self._query_any(SCPICommandBuilder.vbw_queries())
         detector = self._query_any(["SENS:DET:FUNC?", "SENS:DET:MODE?", "DET:TRAC?"])
 
-        def as_float(value: Any) -> float | None:
-            try:
-                return float(str(value).split(",")[0])
-            except (TypeError, ValueError):
-                return None
+        as_float = self._as_float
 
         return {
             "start_freq_hz": self.client.query_float("SENS:FREQ:STAR?"),
@@ -678,6 +992,9 @@ class Measurements:
         compare("stop_freq_hz", config.stop_freq_hz)
         compare("num_points", config.num_points)
         compare("rbw_hz", config.rbw_hz)
+        if self.current_mode not in ("NA", "CAT"):
+            # em CAT/NA o VBW NAO se aplica (a banda e' o IFBW)
+            compare("vbw_hz", config.vbw_hz)
 
         settings["mismatches"] = mismatches
         if mismatches:
@@ -990,7 +1307,7 @@ class Measurements:
         result = SpectrumResult(
             frequencies=self._frequency_axis(config, num_points),
             power_dbm=list(last),
-            rbw_hz=config.rbw_hz,
+            rbw_hz=self.actual_rbw_hz or config.rbw_hz,
             detector_mode=str(config.detector_mode),
             timestamp=time.time(),
             max_hold_dbm=list(max_hold),
@@ -1011,6 +1328,193 @@ class Measurements:
         if save and label:
             self._save_spectrum(result, label, config, measurement_type)
         return result
+
+    # -- Y-factor (ruido) --------------------------------------------------
+    def _set_simulated_noise_source(
+        self,
+        state: bool,
+        config: MeasurementConfig,
+        noise: NoiseConfig,
+    ) -> None:
+        """No simulador, liga/desliga a fonte de ruido do modelo."""
+        simulator = getattr(self.client, "simulator", None)
+        setter = getattr(simulator, "set_noise_source", None)
+        if not callable(setter):
+            return
+        try:
+            setter(
+                state,
+                path_gain_db=noise.path_gain_db,
+                rbw_hz=config.rbw_hz,
+            )
+        except TypeError:  # simulador antigo sem os argumentos novos
+            setter(state)
+
+    def _acquire_mean_trace(
+        self,
+        config: MeasurementConfig,
+        duration_sec: float,
+        progress: ProgressCallback | None,
+        should_stop: Callable[[], bool] | None,
+        elapsed_offset: float = 0.0,
+    ) -> tuple[list[float], int]:
+        """Media (em potencia linear) dos traces de uma fase do Y-factor."""
+
+        def _report(index: int, elapsed: float, remaining: float) -> None:
+            if progress:
+                progress(index, elapsed + elapsed_offset, remaining)
+
+        sums: list[float] | None = None
+        sweeps = 0
+        for index, trace, _elapsed in self._iter_sweeps(
+            config, duration_sec, _report, should_stop
+        ):
+            sweeps = index
+            if sums is None:
+                sums = [dbm_to_watt(value) for value in trace]
+            else:
+                size = min(len(sums), len(trace))
+                for i in range(size):
+                    sums[i] += dbm_to_watt(trace[i])
+
+        if sums is None:
+            return [], 0
+        return [watt_to_dbm(value / sweeps) for value in sums], sweeps
+
+    def measure_yfactor(
+        self,
+        config: MeasurementConfig,
+        duration_sec: float | None = None,
+        label: str | None = None,
+        save: bool = False,
+        progress: ProgressCallback | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        wait_for_cold: Callable[[], None] | None = None,
+        on_phase: Callable[[str], None] | None = None,
+    ) -> YFactorResult | None:
+        """Medida de ruido por Y-factor (duas aquisicoes SA: quente e fria).
+
+        1. fonte de ruido **ligada** -> potencia quente;
+        2. ``wait_for_cold()`` (o operador desliga a fonte);
+        3. fonte **desligada** -> potencia fria;
+        4. ``Y = P_hot/P_cold`` e ``T_sys`` conforme :func:`yfactor_temperatures`.
+        """
+        if not self.available:
+            self.logger.error("Cliente SCPI nao conectado")
+            return None
+
+        janela = float(
+            duration_sec if duration_sec is not None else config.duration_sec or 0.0
+        )
+        if config.sweeps:
+            janela = 0.0  # Y-factor usa janela de tempo, nao varreduras
+        noise = config.noise or NoiseConfig()
+
+        started = time.time()
+        self.select_mode("SA")
+        if not self.configure_sweep(config):
+            return None
+
+        if on_phase:
+            on_phase(f"{label or 'Y-factor'}: FONTE ON (quente)")
+        self._set_simulated_noise_source(True, config, noise)
+        hot, sweeps_hot = self._acquire_mean_trace(
+            config, janela, progress, should_stop, 0.0
+        )
+        if not hot:
+            self.logger.error("Y-factor: nenhuma varredura quente")
+            return None
+
+        decorrido = time.time() - started
+        if wait_for_cold is not None:
+            wait_for_cold()
+        if on_phase:
+            on_phase(f"{label or 'Y-factor'}: FONTE OFF (fria)")
+        self._set_simulated_noise_source(False, config, noise)
+        cold, sweeps_cold = self._acquire_mean_trace(
+            config, janela, progress, should_stop, decorrido
+        )
+        if not cold:
+            self.logger.error("Y-factor: nenhuma varredura fria")
+            return None
+
+        tamanho = min(len(hot), len(cold))
+        hot, cold = hot[:tamanho], cold[:tamanho]
+        # o T_sys depende de k*B: usa o RBW que o instrumento informa estar
+        # usando (``configure_sweep`` le de volta), nao o pedido na config
+        rbw = self.actual_rbw_hz or config.rbw_hz
+        curvas = yfactor_temperatures(hot, cold, rbw, noise)
+
+        result = YFactorResult(
+            frequencies=self._frequency_axis(config, tamanho),
+            hot_dbm=list(hot),
+            cold_dbm=list(cold),
+            y_factor=curvas["y_factor"],
+            y_db=curvas["y_db"],
+            excess_temp_k=curvas["excess_temp_k"],
+            system_temp_k=curvas["system_temp_k"],
+            noise_figure_db=curvas["noise_figure_db"],
+            rbw_hz=rbw,
+            t_cold_k=noise.t_cold_k,
+            path_gain_db=noise.path_gain_db,
+            t_hot_k=noise.hot_temp_k,
+            detector_mode=str(config.detector_mode),
+            timestamp=time.time(),
+            sweep_count_hot=sweeps_hot,
+            sweep_count_cold=sweeps_cold,
+            duration_sec=2.0 * janela,
+            acquisition_time_s=time.time() - started,
+            label=label,
+        )
+
+        self.logger.info(
+            "Y-factor concluido: T_sys mediana %.1f K | NF %.2f dB | "
+            "%d+%d varreduras em %.1f s",
+            result.median_system_temp_k,
+            result.median_noise_figure_db,
+            sweeps_hot,
+            sweeps_cold,
+            result.acquisition_time_s,
+        )
+        if save and label:
+            self._save_yfactor(result, label, config)
+        return result
+
+    def _save_yfactor(
+        self,
+        result: YFactorResult,
+        label: str,
+        config: MeasurementConfig,
+    ) -> None:
+        try:
+            try:
+                from .data_storage import MeasurementDatabase
+            except ImportError:
+                from src.data_storage import MeasurementDatabase
+            database = MeasurementDatabase(self.data_dir)
+            database.save_yfactor_results(
+                result,
+                label=label,
+                metadata={
+                    "start_freq_hz": config.start_freq_hz,
+                    "stop_freq_hz": config.stop_freq_hz,
+                    "rbw_hz": config.rbw_hz,
+                    "vbw_hz": config.vbw_hz,
+                    "num_points": config.num_points,
+                    "detector": str(config.detector_mode),
+                    "t_cold_k": result.t_cold_k,
+                    "t_hot_k": result.t_hot_k,
+                    "path_gain_db": result.path_gain_db,
+                    "median_system_temp_k": result.median_system_temp_k,
+                    "median_noise_figure_db": result.median_noise_figure_db,
+                    "sweep_count_hot": result.sweep_count_hot,
+                    "sweep_count_cold": result.sweep_count_cold,
+                    "duration_sec": result.duration_sec,
+                    "acquisition_time_s": result.acquisition_time_s,
+                },
+            )
+        except Exception as exc:  # pragma: no cover - I/O best effort
+            self.logger.warning("Nao foi possivel salvar a medida '%s': %s", label, exc)
 
     def _save_spectrum(
         self,

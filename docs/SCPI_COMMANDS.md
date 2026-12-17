@@ -111,6 +111,14 @@ INIT:CONT OFF                   ; desliga varredura contínua
   `SENS:BWID` em CAT/NA (`rbw_candidates` / `ifbw_candidates`). Como a lista de
   cabeçalhos só define a ordem das tentativas, deixar as duas formas juntas
   fazia o SA enviar `SENS:BWID` primeiro e gerar `-113` a cada varredura.
+- **Ordem importa** (SA): `SENS:BAND:RES:AUTO OFF` / `SENS:BAND:VID:AUTO OFF`
+  devem sair **antes** de `SENS:BAND:RES` / `SENS:BAND:VID`, e os valores da
+  banda **depois** de `SENS:FREQ:STAR|STOP` e `SENS:SWE:POIN`. Com AUTO ligado
+  (estado de fábrica) o instrumento reacopla a banda ao span/pontos e o valor
+  da config era descartado — o sintoma era o SA não honrar `rbw_hz`/`vbw_hz`.
+  Depois de configurar, o driver **lê de volta** (`SENS:BAND:RES?`,
+  `SENS:BAND:VID?`) e grava/usa o valor real; divergência gera *warning*
+  (`Measurements._record_bandwidths`).
 - Faixa válida do N9912A: **100 kHz – 4 GHz**; fora disso:
   `-222,Data out of range`.
 - Medido neste equipamento (1001 pontos, RBW 20 kHz, 960–1360 MHz):

@@ -113,8 +113,65 @@ class SimulatedInstrument:
         self.device: dict[str, Any] = dict(DEFAULT_DEVICE)
         self.sweep_latency = sweep_latency
         self.sweep_count = 0
+        #: fonte de ruido do laboratorio (medidas de Y-factor)
+        self.noise_source_on = False
+        self.noise_temp_k = 9000.0
+        self.noise_path_gain_db: float | None = 31.5
+        self.noise_rbw_hz: float | None = None
+        #: temperatura fisica das cargas/ambiente (K)
+        self.ambient_temp_k = 290.0
+        #: True depois do primeiro ``set_noise_source``: liga o modelo termico
+        #: coerente (frio = ambiente + ruido do DUT); ``set_device`` desliga
+        self.noise_model_active = False
         self._trace: list[float] = []
         self._trace_dirty = True
+
+    # -- fonte de ruido ----------------------------------------------------
+    def set_noise_source(
+        self,
+        state: bool,
+        path_gain_db: float | None = None,
+        rbw_hz: float | None = None,
+    ) -> None:
+        """Liga/desliga a fonte de ruido do modelo (fase quente/fria)."""
+        self.noise_source_on = bool(state)
+        self.noise_model_active = True
+        if path_gain_db is not None:
+            self.noise_path_gain_db = float(path_gain_db)
+        if rbw_hz is not None:
+            self.noise_rbw_hz = float(rbw_hz)
+        self._trace_dirty = True
+
+    def _noise_power_w(self) -> float:
+        """Potencia de ruido entregue ao analisador (W), quando ligada."""
+        if not self.noise_source_on or self.noise_path_gain_db is None:
+            return 0.0
+        ganho = 10.0 ** (float(self.noise_path_gain_db) / 10.0)
+        rbw = float(self.noise_rbw_hz or self.rbw_hz or 1e6)
+        return 1.380649e-23 * rbw * ganho * float(self.noise_temp_k)
+
+    def _thermal_noise_power_w(self, freq_hz: float) -> float:
+        """Ruido termico no analisador, coerente com o Y-factor.
+
+        Temperatura total na entrada do analisador::
+
+            T = T_ambiente + T_dut + (T_fonte se ligada)
+            T_dut = T_ambiente * (F_dut - 1),  F_dut = 10**(IL(f)/10)
+
+        Isso torna a fase fria **fisicamente** igual a ``k*B*G*(T_amb+T_dut)``
+        e a quente acrescenta ``k*B*G*T_fonte``; assim ``T_sys`` recuperado
+        pelo Y-factor bate com a perda de insercao do DUT.
+        """
+        if not self.noise_model_active or self.noise_path_gain_db is None:
+            return 0.0
+        ganho = 10.0 ** (float(self.noise_path_gain_db) / 10.0)
+        rbw = float(self.noise_rbw_hz or self.rbw_hz or 1e6)
+        f_dut = 10.0 ** (self._shape_db(freq_hz) / 10.0)
+        t_dut = self.ambient_temp_k * max(f_dut - 1.0, 0.0)
+        temperatura = self.ambient_temp_k + t_dut
+        if self.noise_source_on:
+            temperatura += float(self.noise_temp_k)
+        return 1.380649e-23 * rbw * ganho * temperatura
 
     # -- DUT ---------------------------------------------------------------
     def set_device(self, device: dict[str, Any] | None) -> None:
@@ -124,6 +181,9 @@ class SimulatedInstrument:
         merged = dict(DEFAULT_DEVICE)
         merged.update(device)
         self.device = merged
+        # nova etapa da campanha: volta ao ruido de fundo nominal
+        self.noise_model_active = False
+        self.noise_source_on = False
         self._trace_dirty = True
 
     # -- estado ------------------------------------------------------------
@@ -142,6 +202,8 @@ class SimulatedInstrument:
         self.continuous = False
         self.marker_x = {}
         self.errors.clear()
+        self.noise_source_on = False
+        self.noise_model_active = False
         self._trace_dirty = True
 
     def frequencies(self) -> list[float]:
@@ -172,11 +234,23 @@ class SimulatedInstrument:
         return il_db + reject * min(1.0, distance / (0.15 * bw))
 
     def _sa_level(self, freq_hz: float) -> float:
-        level = float(self.device.get("floor_dbm", -96.0)) - self._shape_db(freq_hz)
+        piso = float(self.device.get("floor_dbm", -96.0)) - self._shape_db(freq_hz)
+        tons_db = 0.0
         for tone_freq, tone_db, tone_bw in self.device.get("tones", []):
             sigma = max(tone_bw, 1.0) / 2.355
-            level += tone_db * math.exp(-0.5 * ((freq_hz - tone_freq) / sigma) ** 2)
-        return level + self.random.gauss(0.0, 0.6)
+            tons_db += tone_db * math.exp(-0.5 * ((freq_hz - tone_freq) / sigma) ** 2)
+        ruido = self.random.gauss(0.0, 0.6)
+
+        if self.noise_model_active:
+            # durante o Y-factor o piso fixo e' substituido pelo ruido termico
+            # (o piso fixo nao e' fisico: em RBW de 1 MHz o kTB domina)
+            termica = self._thermal_noise_power_w(freq_hz)
+            base = 10.0 ** ((piso - 30.0) / 10.0)
+            acima = 10.0 ** ((piso + tons_db - 30.0) / 10.0) - base
+            potencia = termica + max(acima, 0.0)
+            return 10.0 * math.log10(max(potencia, 1e-30)) + 30.0 + ruido
+
+        return piso + tons_db + ruido
 
     def _vswr_level(self, freq_hz: float) -> float:
         dev = self.device

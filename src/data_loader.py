@@ -27,22 +27,22 @@ import csv
 import json
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 try:
-    from .campaign import CampaignStep, StepResult
-    from .measurements import SpectrumResult, VSWRTraceResult
+    from .campaign import Campaign, CampaignRunner, CampaignStep, StepResult
+    from .measurements import SpectrumResult, VSWRTraceResult, YFactorResult
 except ImportError:  # execucao como script
-    from src.campaign import CampaignStep, StepResult
-    from src.measurements import SpectrumResult, VSWRTraceResult
+    from src.campaign import CampaignRunner, CampaignStep, StepResult
+    from src.measurements import SpectrumResult, VSWRTraceResult, YFactorResult
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 
 #: subdiretorios onde as medidas sao gravadas
-FOLDERS = ("SA", "VSWR")
+FOLDERS = ("SA", "VSWR", "YFACTOR")
 
 
 @dataclass
@@ -137,7 +137,9 @@ def latest_report(
         if any(
             not medida.get("pulado")
             and (
-                medida.get("max_vswr") is not None or medida.get("pico_dbm") is not None
+                medida.get("max_vswr") is not None
+                or medida.get("pico_dbm") is not None
+                or medida.get("t_sys_mediana_k") is not None
             )
             for medida in medidas
         ):
@@ -253,9 +255,66 @@ def load_vswr_trace(item: MeasurementFile) -> VSWRTraceResult | None:
     )
 
 
+def load_yfactor(item: MeasurementFile) -> YFactorResult | None:
+    """Reconstroi um `YFactorResult` a partir do CSV + JSON gravados."""
+    cabecalho, linhas = _ler_csv(item.csv_path)
+    if not linhas:
+        return None
+    colunas = {nome.strip().lower(): indice for indice, nome in enumerate(cabecalho)}
+
+    def coluna(*nomes: str, padrao: int | None = None) -> int:
+        for nome in nomes:
+            if nome in colunas:
+                return colunas[nome]
+        if padrao is None:
+            raise KeyError(f"coluna ausente no CSV de ruido: {nomes}")
+        return padrao
+
+    i_freq = coluna("frequency (hz)", "freq", padrao=0)
+    i_hot = coluna("hot (dbm)", padrao=1)
+    i_cold = coluna("cold (dbm)", padrao=2)
+    i_ydb = coluna("y (db)", padrao=3)
+    i_exc = coluna("excess temp (k)", padrao=4)
+    i_sys = coluna("system temp (k)", padrao=5)
+    i_nf = coluna("noise figure (db)", padrao=6)
+
+    meta = item.meta
+    y_db = [linha[i_ydb] for linha in linhas]
+    return YFactorResult(
+        frequencies=[linha[i_freq] for linha in linhas],
+        hot_dbm=[linha[i_hot] for linha in linhas],
+        cold_dbm=[linha[i_cold] for linha in linhas],
+        # o CSV guarda Y em dB; a forma linear e' 10**(Y_db/10)
+        y_factor=[10.0 ** (valor / 10.0) for valor in y_db],
+        y_db=y_db,
+        excess_temp_k=[linha[i_exc] for linha in linhas],
+        system_temp_k=[linha[i_sys] for linha in linhas],
+        noise_figure_db=[linha[i_nf] for linha in linhas],
+        rbw_hz=float(meta.get("rbw_hz", 0.0) or 0.0),
+        t_cold_k=float(meta.get("t_cold_k", 290.0) or 290.0),
+        path_gain_db=(
+            float(meta["path_gain_db"])
+            if meta.get("path_gain_db") is not None
+            else None
+        ),
+        t_hot_k=float(meta["t_hot_k"]) if meta.get("t_hot_k") is not None else None,
+        detector_mode=str(meta.get("detector", "POS")),
+        timestamp=item.criado.timestamp(),
+        sweep_count_hot=int(meta.get("sweep_count_hot", 0) or 0),
+        sweep_count_cold=int(meta.get("sweep_count_cold", 0) or 0),
+        duration_sec=float(meta.get("duration_sec", 0.0) or 0.0),
+        acquisition_time_s=float(meta.get("acquisition_time_s", 0.0) or 0.0),
+        label=item.label,
+    )
+
+
 def load_result(item: MeasurementFile) -> Any:
     """Carrega a medida conforme o tipo registrado no JSON."""
-    return load_spectrum(item) if item.tipo == "SA" else load_vswr_trace(item)
+    if item.tipo == "SA":
+        return load_spectrum(item)
+    if item.tipo == "YFACTOR":
+        return load_yfactor(item)
+    return load_vswr_trace(item)
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +382,70 @@ def load_campaign(
         )
 
     return relatorio, resultados
+
+
+def load_day_results(
+    campaign,
+    data_dir: str | Path = DATA_DIR,
+    day: date | None = None,
+) -> tuple[list[StepResult], list[MeasurementFile]]:
+    """``StepResult`` das medidas gravadas em um dia, na ordem da campanha.
+
+    Serve para quando **nao** ha relatorio de campanha salvo em ``data/CAT``
+    (ex.: campanha conduzida pelo painel, que grava cada medida mas so' escreve
+    o relatorio na celula final). Cada arquivo do dia vira um ``StepResult``,
+    com o veredito calculado pelos ``pass_criteria`` da etapa correspondente.
+
+    ``campaign`` aceita **uma ou varias** campanhas (lista/tupla): assim se
+    monta um relatorio unico juntando, por exemplo, ``uirapuru.json`` (SA/VSWR)
+    e ``uirapuru_with_noise.json`` (Y-factor). As etapas entram na ordem das
+    campanhas recebidas.
+
+    Medidas cujo *label* nao existe em nenhuma campanha entram no fim, sem
+    criterio (``passed=None``). Devolve ``(resultados, arquivos)``.
+    """
+    campanhas = [campaign] if hasattr(campaign, "steps") else list(campaign)
+
+    arquivos = discover(data_dir)
+    if day is not None:
+        arquivos = [item for item in arquivos if item.criado.date() == day]
+
+    por_label: dict[str, list[MeasurementFile]] = {}
+    for item in arquivos:
+        por_label.setdefault(item.label.lower(), []).append(item)
+
+    resultados: list[StepResult] = []
+    usados: set[Path] = set()
+
+    def _montar(step: CampaignStep, item: MeasurementFile) -> StepResult:
+        resultado = load_result(item)
+        inicio = item.criado.timestamp()
+        return StepResult(
+            step=step,
+            result=resultado,
+            passed=(
+                None
+                if resultado is None
+                else CampaignRunner.check_criteria(step, resultado)
+            ),
+            error=None if resultado is not None else "medida sem dados",
+            started=inicio,
+            finished=inicio + float(item.meta.get("acquisition_time_s") or 0.0),
+        )
+
+    for campanha in campanhas:
+        for step in campanha.steps:
+            for item in por_label.pop(step.label.lower(), []):
+                resultados.append(_montar(step, item))
+                usados.add(item.path)
+
+    for extras in por_label.values():
+        for item in extras:
+            step = CampaignStep(label=item.label, tipo=item.tipo, descricao=item.label)
+            resultados.append(_montar(step, item))
+            usados.add(item.path)
+
+    return resultados, [item for item in arquivos if item.path in usados]
 
 
 #: folga ao comparar o inicio da campanha com o horario do arquivo (s)

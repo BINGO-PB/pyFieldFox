@@ -19,6 +19,7 @@ são a identidade do componente.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from . import report as report_mod
     from .data_loader import (
         DATA_DIR,
         ROOT,
@@ -37,6 +39,7 @@ try:
     )
     from .parts import PartsBook, load_parts
 except ImportError:  # execucao como script
+    import report as report_mod
     from src.data_loader import (
         DATA_DIR,
         ROOT,
@@ -104,12 +107,30 @@ class Run:
 
     # -- metricas ----------------------------------------------------------
     @property
+    def noise_diagnosis(self):
+        """Diagnostico Y-factor (``None`` para os outros tipos)."""
+        if self.kind != "YFACTOR" or self.result is None:
+            return None
+        return report_mod.diagnose_noise(self.result, self.label)
+
+    @property
     def metric(self) -> float | None:
-        """Valor principal da medida (pior caso, para comparação)."""
+        """Valor principal da medida (pior caso, para comparação).
+
+        VSWR -> VSWR maximo; Y-factor -> figura de ruido mediana (dB);
+        SA -> pico (dBm). Medida Y-factor invalida (fases trocadas, fonte
+        OFF, ganho inconsistente) devolve ``None``: o NF/T_sys dela nao
+        descreve o DUT e nao deve entrar na comparacao.
+        """
         if self.result is None:
             return None
         if self.kind == "VSWR":
             return float(getattr(self.result, "max_vswr", 0.0))
+        if self.kind == "YFACTOR":
+            diagnostico = self.noise_diagnosis
+            if diagnostico is None or not diagnostico.valid:
+                return None
+            return float(diagnostico.nf_db)
         _, potencia = self.result.peak()
         return float(potencia)
 
@@ -119,6 +140,11 @@ class Run:
             return None
         if self.kind == "VSWR":
             return float(getattr(self.result, "min_return_loss_db", 0.0))
+        if self.kind == "YFACTOR":
+            diagnostico = self.noise_diagnosis
+            if diagnostico is None or not diagnostico.valid:
+                return None
+            return float(diagnostico.t_sys_k)
         return None
 
     def describe(self, unidade: str = "") -> str:
@@ -129,6 +155,20 @@ class Run:
                 f"VSWR {self.metric:.3f} | RL {self.secondary:.2f} dB"
                 f" | {self.result.sweep_count} varreduras"
             )
+        elif self.kind == "YFACTOR":
+            diagnostico = self.noise_diagnosis
+            varreduras = (
+                f"{self.result.sweep_count_hot}+{self.result.sweep_count_cold} "
+                "varreduras"
+            )
+            if diagnostico is None or not diagnostico.valid:
+                status = "sem dados" if diagnostico is None else diagnostico.status
+                texto = f"medida invalida ({status}) | {varreduras}"
+            else:
+                texto = (
+                    f"NF {diagnostico.nf_db:.2f} dB | "
+                    f"T_sys {diagnostico.t_sys_k:.0f} K | {varreduras}"
+                )
         else:
             freq, potencia = self.result.peak()
             texto = (
@@ -152,22 +192,27 @@ class ComponentGroup:
         return f"{self.component} ({self.kind})"
 
     def metrics(self) -> list[float]:
-        return [run.metric for run in self.runs if run.metric is not None]
+        # NaN ocorre em Y-factor com fases invertidas: fora da comparacao
+        return [
+            valor
+            for run in self.runs
+            if (valor := run.metric) is not None and math.isfinite(valor)
+        ]
 
     @property
     def best(self) -> float | None:
-        """Melhor valor: menor VSWR / maior pico."""
+        """Melhor valor: menor VSWR / menor NF / maior pico."""
         valores = self.metrics()
         if not valores:
             return None
-        return min(valores) if self.kind == "VSWR" else max(valores)
+        return max(valores) if self.kind == "SA" else min(valores)
 
     @property
     def worst(self) -> float | None:
         valores = self.metrics()
         if not valores:
             return None
-        return max(valores) if self.kind == "VSWR" else min(valores)
+        return min(valores) if self.kind == "SA" else max(valores)
 
     @property
     def spread(self) -> float | None:
@@ -261,9 +306,9 @@ def compare_table(
     )
     linhas = [cabecalho, "-" * len(cabecalho)]
     for grupo in groups:
-        melhor = "-" if grupo.best is None else f"{grupo.best:9.3f}"
-        pior = "-" if grupo.worst is None else f"{grupo.worst:9.3f}"
-        variacao = "-" if grupo.spread is None else f"{grupo.spread:10.3f}"
+        melhor = f"{'-':>9}" if grupo.best is None else f"{grupo.best:9.3f}"
+        pior = f"{'-':>9}" if grupo.worst is None else f"{grupo.worst:9.3f}"
+        variacao = f"{'-':>10}" if grupo.spread is None else f"{grupo.spread:10.3f}"
         linhas.append(
             f"{grupo.by_component_name(livro):<38}{grupo.kind:<6}"
             f"{len(grupo.runs):>3}  {melhor}{pior}{variacao}  "

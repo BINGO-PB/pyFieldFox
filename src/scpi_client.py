@@ -37,7 +37,16 @@ from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_HOST = "192.168.1.150"
+try:
+    from .config import clean_host
+except ImportError:  # execucao como script dentro de src/
+
+    def clean_host(host: object) -> str:
+        """Remove espacos e aspas residuais do host (ver ``src.config``)."""
+        return str(host).strip().strip("\"'").strip()
+
+
+DEFAULT_HOST = "192.168.10.150"
 DEFAULT_PORT = 5025
 TERMINATOR = "\n"
 
@@ -86,9 +95,28 @@ class SocketTransport:
         self._buffer = ""
 
     def connect(self) -> None:
+        # O host pode chegar com aspas do config.ini ('"192.168.10.150"'):
+        # nesse caso o getaddrinfo falha com "Name or service not known".
+        host = clean_host(self.host)
+        if not host:
+            raise ConnectionError("host SCPI vazio (verifique HOST no config.ini)")
+        if host != self.host:
+            logger.debug("Host normalizado: %r -> %r", self.host, host)
+            self.host = host
+
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._socket.settimeout(self.timeout)
-        self._socket.connect((self.host, self.port))
+        try:
+            self._socket.connect((self.host, self.port))
+        except socket.gaierror as exc:
+            self.close()
+            raise ConnectionError(
+                f"host invalido {self.host!r}: {exc} "
+                "(confira HOST no config.ini: sem aspas e sem espacos)"
+            ) from exc
+        except OSError:
+            self.close()
+            raise
         self._buffer = ""
 
     def close(self) -> None:
@@ -330,7 +358,12 @@ class SCPIClient:
             logger.info("Conectado a %s:%s", self.config.host, self.config.port)
             return True
         except OSError as exc:
-            logger.error("Falha na conexao: %s", exc)
+            logger.error(
+                "Falha na conexao com %s:%s -> %s",
+                self.config.host,
+                self.config.port,
+                exc,
+            )
             self.connected = False
             return False
 

@@ -209,3 +209,23 @@ FILTER_MEASURED_NF_DB = 0.165
 Validação: `81 testes passando`, CLI simulada ponta a ponta (`--sweeps 3` + `--duration 2`),
 notebooks de testes/painel/relatório executados sem erro, verificação SCPI `OK` no
 hardware com fila de erros vazia.
+
+
+
+
+Plano de campanha completa
+SA: SA --> LOAD50
+CAT: SA --> CABLE --> LOAD50
+SA: SA --> CABLE --> FILTER_01 --> LOAD50
+SA: SA --> CABLE --> FILTER_02 --> LOAD50
+CAT: SA --> CABLE_01 --> LOAD50
+CAT: SA --> CABLE_02 --> LOAD50
+CAT: SA --> CABLE_03 --> LOAD50
+CAT: SA --> CABLE_04 --> LOAD50
+SA: SA --> CABLE --> FILTER_01 --> CABLE_01 --> LOAD50
+SA: SA --> CABLE --> FILTER_02 --> CABLE_02 --> LOAD50
+SA: SA --> CABLE --> FILTER_01 --> CABLE_01 --> REC_01 --> LOAD50
+SA: SA --> CABLE --> FILTER_02 --> CABLE_02 --> REC_02 --> LOAD50
+CAT: SA --> CABLE --> NoiseSource
+SA: SA --> CABLE --> FILTER_01 --> NoiseSource
+SA: SA --> CABLE --> FILTER_02 --> NoiseSource

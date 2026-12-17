@@ -5,6 +5,7 @@ Arquivos gerados:
   data/SA/<label>_<timestamp>.csv      frequencia x potencia (ultimo, max-hold, min-hold, media)
   data/VSWR/<label>_<timestamp>.csv    frequencia x VSWR x perda de retorno
   data/S21/<label>_<timestamp>.csv     frequencia x magnitude x fase
+  data/YFACTOR/<label>_<timestamp>.csv frequencia x potencia quente/fria x Y x T_sys x NF
   data/CAT/<label>_<timestamp>.json    metadados da medida + relatorio do roteiro
 """
 
@@ -16,9 +17,21 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .measurements import S21Result, SpectrumResult, VSWRResult, VSWRTraceResult
+    from .measurements import (
+        S21Result,
+        SpectrumResult,
+        VSWRResult,
+        VSWRTraceResult,
+        YFactorResult,
+    )
 except ImportError:  # execucao como script
-    from src.measurements import S21Result, SpectrumResult, VSWRResult, VSWRTraceResult
+    from src.measurements import (
+        S21Result,
+        SpectrumResult,
+        VSWRResult,
+        VSWRTraceResult,
+        YFactorResult,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +41,8 @@ _TYPE_MAP = {
     "VSWR": "VSWR",
     "S21": "S21",
     "CAT": "CAT",
+    "YFACTOR": "YFACTOR",
+    "NOISE": "YFACTOR",
 }
 
 
@@ -216,6 +231,50 @@ class MeasurementDatabase:
             return True
         except OSError as exc:
             logger.error("Falha ao salvar espectro: %s", exc)
+            return False
+
+    def save_yfactor_results(
+        self,
+        result: YFactorResult,
+        label: str | None = None,
+        filename: str | None = None,
+        measurement_type: str = "YFACTOR",
+        metadata: dict[str, Any] | None = None,
+    ) -> bool:
+        """Grava a curva de ruido (Y-factor) em CSV + metadados JSON."""
+        subdir = self._get_subdirectory(measurement_type)
+        filepath = (
+            subdir / filename if filename else self._unique_path(subdir, label, "csv")
+        )
+        try:
+            with open(filepath, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(
+                    [
+                        "Frequency (Hz)",
+                        "Hot (dBm)",
+                        "Cold (dBm)",
+                        "Y (dB)",
+                        "Excess Temp (K)",
+                        "System Temp (K)",
+                        "Noise Figure (dB)",
+                    ]
+                )
+                for row in zip(
+                    result.frequencies,
+                    result.hot_dbm,
+                    result.cold_dbm,
+                    result.y_db,
+                    result.excess_temp_k,
+                    result.system_temp_k,
+                    result.noise_figure_db,
+                ):
+                    writer.writerow(list(row))
+            self._write_metadata(filepath, label, measurement_type, metadata)
+            logger.info("Y-factor salvo em %s", filepath)
+            return True
+        except OSError as exc:
+            logger.error("Falha ao salvar Y-factor: %s", exc)
             return False
 
     def save_test_report(

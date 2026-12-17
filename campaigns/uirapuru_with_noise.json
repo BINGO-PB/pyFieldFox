@@ -1,0 +1,155 @@
+{
+  "name": "UIRAPURU_NoiseSource",
+  "description": "Campanha UIRAPURU estendida com medidas de ruído usando NoiseSource",
+  "layout": "SA --> CABLE --> FILTER_01; FILTER_01 --> CABLE_01; CABLE_01 --> CHAIN_01; CHAIN_01 --> LOAD50",
+  "defaults": {
+    "start_freq_hz": 960000000.0,
+    "stop_freq_hz": 1360000000.0,
+    "rbw_hz": 20000,
+    "vbw_hz": 100000,
+    "num_points": 401,
+    "duration_sec": 120,
+    "sweeps": 20,
+    "averages": 1,
+    "detector_mode": "POS",
+    "vswr_mode": "CAT"
+  },
+  "noise_config": {
+    "T_COLD_K": 290.0,
+    "SA_PATH_GAIN_DB": 31.5,
+    "YF_AVERAGE_POINTS": 5,
+    "min_system_temp_k": -50,
+    "max_system_temp_k": 500
+  },
+  "steps": [
+    {
+      "label": "VSWR_cable_test",
+      "tipo": "VSWR",
+      "descricao": "VSWR do cabo de teste",
+      "component": "CABLE",
+      "start_freq_hz": 960000000,
+      "stop_freq_hz": 1360000000,
+      "rbw_hz": 20000,
+      "num_points": 401,
+      "sweeps": 20,
+      "vswr_mode": "CAT",
+      "pass_criteria": {
+        "max_vswr": 2.0,
+        "min_return_loss_db": 9.5
+      }
+    },
+    {
+      "label": "SA_filter01_load",
+      "tipo": "SA",
+      "descricao": "SA: Filtro 01 + Carga 50Ω",
+      "component": "FILTER_01",
+      "layout": "SA --> CABLE --> FILTER_01 --> LOAD50",
+      "start_freq_hz": 960000000,
+      "stop_freq_hz": 1360000000,
+      "rbw_hz": 20000,
+      "num_points": 401,
+      "duration_sec": 120,
+      "pass_criteria": {
+        "min_power_dbm": -96.0,
+        "max_power_dbm": -30.0
+      }
+    },
+    {
+      "label": "SA_filter02_load",
+      "tipo": "SA",
+      "descricao": "SA: Filtro 02 + Carga 50Ω",
+      "component": "FILTER_02",
+      "layout": "SA --> CABLE --> FILTER_02 --> LOAD50",
+      "start_freq_hz": 960000000,
+      "stop_freq_hz": 1360000000,
+      "rbw_hz": 20000,
+      "num_points": 401,
+      "duration_sec": 120,
+      "pass_criteria": {
+        "min_power_dbm": -96.0,
+        "max_power_dbm": -30.0
+      }
+    },
+    {
+      "label": "YFactor_filter01_noisesource",
+      "tipo": "YFactor",
+      "descricao": "Y-factor (Ruído): Filtro 01 + BOX01 (LNAs) + NoiseSource",
+      "component": "NoiseSource",
+      "layout": "SA --> CABLE --> FILTER_01 --> CABLE_01 --> CHAIN_01 --> NOISE",
+      "chain_gain_db": 76.9,
+      "start_freq_hz": 1000000000,
+      "stop_freq_hz": 1300000000,
+      "rbw_hz": 1000000,
+      "num_points": 50,
+      "duration_sec": 120,
+      "comment": "Meça com NoiseSource ligada (ON) durante toda a varredura. Depois desligue e faça uma nova varredura para a carga fria.",
+      "dev": {
+        "kind": "bandpass",
+        "f0": 1150000000.0,
+        "bw": 320000000.0,
+        "il_db": 2.2,
+        "ripple_db": 0.5,
+        "reject_db": 50.0,
+        "floor_dbm": -96.0,
+        "tones": []
+      },
+      "pass_criteria": {
+        "max_system_temp_k": 500,
+        "max_path_gain_db": 31.5
+      }
+    },
+    {
+      "label": "YFactor_filter02_noisesource",
+      "tipo": "YFactor",
+      "descricao": "Y-factor (Ruído): Filtro 02 + BOX02 (LNAs) + NoiseSource",
+      "component": "NoiseSource",
+      "layout": "SA --> CABLE --> FILTER_02 --> CABLE_02 --> CHAIN_02 --> NOISE",
+      "chain_gain_db": 76.9,
+      "start_freq_hz": 1000000000,
+      "stop_freq_hz": 1300000000,
+      "rbw_hz": 1000000,
+      "num_points": 50,
+      "duration_sec": 120,
+      "comment": "Meça com NoiseSource ligada (ON) durante toda a varredura. Depois desligue e faça uma nova varredura para a carga fria.",
+      "dev": {
+        "kind": "bandpass",
+        "f0": 1200000000.0,
+        "bw": 240000000.0,
+        "il_db": 3.1,
+        "ripple_db": 0.7,
+        "reject_db": 45.0,
+        "floor_dbm": -95.0,
+        "tones": []
+      },
+      "pass_criteria": {
+        "max_system_temp_k": 500,
+        "max_path_gain_db": 31.5
+      }
+    },
+    {
+      "label": "YFactor_noisesource_baseline",
+      "tipo": "YFactor",
+      "descricao": "Y-factor (Baseline): Teste direto NoiseSource (sem BOX/LNAs)",
+      "component": "NoiseSource",
+      "layout": "SA --> CABLE --> NOISE",
+      "chain_gain_db": 0.0,
+      "start_freq_hz": 1000000000,
+      "stop_freq_hz": 1300000000,
+      "rbw_hz": 1000000,
+      "num_points": 50,
+      "duration_sec": 120,
+      "sa_path_gain_db": 0.0,
+      "comment": "Medida de referência da fonte de ruído. NoiseSource ligada vs desligada.",
+      "dev": {
+        "kind": "flat",
+        "il_db": 0.5,
+        "floor_dbm": -96.0,
+        "tones": []
+      },
+      "pass_criteria": {
+        "max_system_temp_k": 500,
+        "max_path_gain_db": 2.0
+      }
+    }
+  ]
+}

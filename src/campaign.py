@@ -5,7 +5,7 @@ Uma campanha e' uma lista de etapas; cada etapa descreve **uma** medida:
 
     {
       "label": "SA_filtro01_load",
-      "tipo": "SA",                      // "SA" ou "VSWR"
+      "tipo": "SA",                      // "SA", "VSWR" ou "YFACTOR"
       "descricao": "SA: filtro01 + load",
       "duration_sec": 300,               // janela de aquisicao (s)
       "start_freq_hz": 960e6,            // opcional (senao usa defaults)
@@ -16,28 +16,51 @@ Uma campanha e' uma lista de etapas; cada etapa descreve **uma** medida:
       "dev": {...}                       // perfil do DUT (apenas no simulador)
     }
 
+Etapas ``YFACTOR`` (ruido) fazem **duas** aquisicoes SA: fonte de ruido ligada
+(quente) e desligada (fria). Os parametros de ruido vem do bloco
+``noise_config`` da campanha (ou de campos na propria etapa):
+``T_COLD_K``, ``SA_PATH_GAIN_DB``, ``YF_AVERAGE_POINTS``, ``T_HOT_K``/``ENR_DB``.
+
 O mesmo motor (`CampaignRunner`) e' usado pela CLI (`src/main.py`) e pelo
 notebook: na CLI as etapas rodam em sequencia; no notebook cada chamada de
 `run_next_step()` executa **uma** etapa e devolve o controle ao usuario.
+`run_queued_step(step)` faz o mesmo para uma etapa **qualquer** ainda pendente,
+o que permite ao painel rodar a fila na ordem escolhida pelo operador.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 try:
-    from .measurements import MeasurementConfig, Measurements
+    from .measurements import MeasurementConfig, Measurements, NoiseConfig
 except ImportError:  # execucao como script
-    from src.measurements import MeasurementConfig, Measurements
+    from src.measurements import MeasurementConfig, Measurements, NoiseConfig
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CAMPAIGN = ROOT / "campaigns" / "uirapuru.json"
 
 _MISSING = object()
+
+#: tipos de etapa aceitos
+STEP_TYPES = ("SA", "VSWR", "YFACTOR")
+
+
+def normalize_step_type(tipo: str) -> str:
+    """Normaliza o tipo de etapa ("y-factor", "YFactor" -> "YFACTOR")."""
+    texto = str(tipo).strip().upper().replace("-", "").replace("_", "")
+    aliases = {"YFACTOR": "YFACTOR", "NOISE": "YFACTOR", "NF": "YFACTOR"}
+    texto = aliases.get(texto, texto)
+    if texto not in STEP_TYPES:
+        raise ValueError(
+            f"tipo de etapa invalido: {tipo!r} (use 'SA', 'VSWR' ou 'YFACTOR')"
+        )
+    return texto
 
 
 @dataclass
@@ -45,7 +68,7 @@ class CampaignStep:
     """Uma etapa (medida) da campanha."""
 
     label: str
-    tipo: str  # "SA" ou "VSWR"
+    tipo: str  # "SA", "VSWR" ou "YFACTOR"
     descricao: str = ""
     start_freq_hz: float | None = None
     stop_freq_hz: float | None = None
@@ -64,19 +87,66 @@ class CampaignStep:
     component: str | None = None
     pass_criteria: dict[str, Any] | None = None
     dev: dict[str, Any] | None = None
+    #: instrucao operacional (ex.: "ligue a fonte de ruido durante a varredura")
+    comment: str | None = None
+    #: cadeia da etapa ("NOISE --> FILTER_01; FILTER_01 --> CABLE_01; ..."),
+    #: com labels de ``data/parts.json``. No Y-factor documenta o que entra no
+    #: ganho do caminho (ex.: o BOX com os LNAs).
+    layout: str | None = None
+    #: ganho medido (dB) da cadeia declarada em ``layout``, tipicamente obtido
+    #: dos .s2p dos componentes (BOX = LNAs + isolador + filtro). Serve de
+    #: conferencia contra ``SA_PATH_GAIN_DB``: se os dois divergirem, o T_sys
+    #: sai errado pelos mesmos dB.
+    chain_gain_db: float | None = None
+    # -- parametros do Y-factor (sobrepoem ``noise_config`` da campanha) -----
+    t_cold_k: float | None = None
+    sa_path_gain_db: float | None = None
+    yf_average_points: int | None = None
+    t_hot_k: float | None = None
+    enr_db: float | None = None
 
     def __post_init__(self) -> None:
-        self.tipo = self.tipo.strip().upper()
-        if self.tipo not in ("SA", "VSWR"):
-            raise ValueError(
-                f"tipo de etapa invalido: {self.tipo!r} (use 'SA' ou 'VSWR')"
-            )
+        self.tipo = normalize_step_type(self.tipo)
 
     def pick(self, key: str, defaults: dict[str, Any]) -> Any:
         value = getattr(self, key, None)
         if value is not None:
             return value
         return defaults.get(key)
+
+    def noise_config(self, defaults: dict[str, Any]) -> NoiseConfig:
+        """Parametros de ruido da etapa, caindo em ``noise_config``/defaults.
+
+        Chaves aceitas no JSON (case-insensitive): ``T_COLD_K``,
+        ``SA_PATH_GAIN_DB``, ``YF_AVERAGE_POINTS``/``YF_AVG_POINTS``,
+        ``T_HOT_K``, ``ENR_DB``.
+        """
+        bruto: dict[str, Any] = {}
+        for fonte in (defaults.get("noise_config") or {}, defaults):
+            if isinstance(fonte, dict):
+                bruto.update({str(k).lower(): v for k, v in fonte.items()})
+
+        def escolher(atributo: str, *chaves: str) -> Any:
+            valor = getattr(self, atributo, None)
+            if valor is not None:
+                return valor
+            for chave in chaves:
+                if bruto.get(chave) is not None:
+                    return bruto[chave]
+            return None
+
+        t_cold = escolher("t_cold_k", "t_cold_k")
+        ganho = escolher("sa_path_gain_db", "sa_path_gain_db", "path_gain_db")
+        pontos = escolher("yf_average_points", "yf_average_points", "yf_avg_points")
+        t_hot = escolher("t_hot_k", "t_hot_k")
+        enr = escolher("enr_db", "enr_db", "noise_source_enr_db")
+        return NoiseConfig(
+            t_cold_k=float(t_cold) if t_cold is not None else 290.0,
+            path_gain_db=float(ganho) if ganho is not None else None,
+            average_points=int(pontos) if pontos else 1,
+            t_hot_k=float(t_hot) if t_hot else None,
+            enr_db=float(enr) if enr is not None else None,
+        )
 
     def to_config(self, defaults: dict[str, Any]) -> MeasurementConfig:
         """Converte a etapa + defaults da campanha em MeasurementConfig.
@@ -85,7 +155,9 @@ class CampaignStep:
 
         * etapa **SA** -> ``duration_sec`` (segundos); ``sweeps`` e' recusado;
         * etapa **VSWR** (cabo, modo CAT) -> ``sweeps`` (numero de varreduras);
-          ``duration_sec`` na propria etapa e' recusado.
+          ``duration_sec`` na propria etapa e' recusado;
+        * etapa **YFACTOR** (ruido) -> ``duration_sec`` **por fase** (quente e
+          fria), logo o tempo total e' o dobro.
         """
         inicio = self.pick("start_freq_hz", defaults)
         fim = self.pick("stop_freq_hz", defaults)
@@ -95,11 +167,11 @@ class CampaignStep:
                 "(na etapa ou em defaults)"
             )
 
-        if self.tipo == "SA":
+        if self.tipo in ("SA", "YFACTOR"):
             if self.sweeps is not None:
                 raise ValueError(
-                    f"etapa '{self.label}' e' SA: use duration_sec (segundos), "
-                    "nao sweeps"
+                    f"etapa '{self.label}' e' {self.tipo}: use duration_sec "
+                    "(segundos), nao sweeps"
                 )
             duracao = float(self.pick("duration_sec", defaults) or 0.0)
             sweeps = None
@@ -113,6 +185,7 @@ class CampaignStep:
             sweeps = int(valor) if valor else 1
             duracao = 0.0
 
+        ruido = self.noise_config(defaults) if self.tipo == "YFACTOR" else None
         return MeasurementConfig(
             start_freq_hz=float(inicio),
             stop_freq_hz=float(fim),
@@ -124,6 +197,7 @@ class CampaignStep:
             averages=int(self.pick("averages", defaults) or 1),
             sweeps=sweeps,
             vswr_mode=str(self.pick("vswr_mode", defaults) or "CAT"),
+            noise=ruido,
         )
 
     @classmethod
@@ -150,10 +224,15 @@ class Campaign:
         steps = [CampaignStep.from_dict(item) for item in data.get("steps", [])]
         if not steps:
             raise ValueError("campanha sem etapas ('steps')")
+        defaults = dict(data.get("defaults", {}))
+        # o bloco "noise_config" (topo do arquivo) e' guardado junto dos
+        # defaults para que ``CampaignStep.noise_config`` o encontre
+        if data.get("noise_config"):
+            defaults["noise_config"] = dict(data["noise_config"])
         return cls(
             name=data.get("name", "campanha"),
             description=data.get("description", ""),
-            defaults=dict(data.get("defaults", {})),
+            defaults=defaults,
             steps=steps,
             source=source,
             layout=data.get("layout"),
@@ -176,7 +255,13 @@ class Campaign:
         vswr_mode: str | None = None,
         sweeps: int | None = None,
     ) -> None:
-        """Sobrescreve os defaults da campanha (parametros de linha de comando)."""
+        """Sobrescreve os parametros de linha de comando (defaults **e** etapas).
+
+        Os valores passados valem para toda a campanha: como o campo da etapa
+        tem precedencia sobre ``defaults``, o override tambem e' aplicado em
+        cada etapa (senao ``--duration`` seria ignorado em campanhas que
+        declaram ``duration_sec`` na propria etapa).
+        """
         overrides = {
             "duration_sec": duration_sec,
             "start_freq_hz": start_freq_hz,
@@ -189,6 +274,22 @@ class Campaign:
         for key, value in overrides.items():
             if value is not None:
                 self.defaults[key] = value
+
+        # ``duration_sec`` so' vale para etapas por tempo; ``sweeps`` e
+        # ``vswr_mode`` so' para as etapas de cabo
+        por_tipo = {
+            "duration_sec": ("SA", "YFACTOR"),
+            "sweeps": ("VSWR",),
+            "vswr_mode": ("VSWR",),
+        }
+        for step in self.steps:
+            for key, value in overrides.items():
+                if value is None:
+                    continue
+                aceita = por_tipo.get(key)
+                if aceita is not None and step.tipo not in aceita:
+                    continue
+                setattr(step, key, value)
 
     def subset(self, labels: Sequence[str] | None = None) -> Campaign:
         """Nova campanha apenas com as etapas indicadas (por label)."""
@@ -206,6 +307,48 @@ class Campaign:
             chosen,
             self.source,
             self.layout,
+        )
+
+    @classmethod
+    def combine(
+        cls,
+        campaigns: Sequence[Campaign],
+        name: str | None = None,
+        description: str | None = None,
+    ) -> Campaign:
+        """Campanha unica com as etapas de varias campanhas, na ordem recebida.
+
+        Serve para relatar tudo de um dia em um documento so' (ex.:
+        ``uirapuru.json`` com SA/VSWR + ``uirapuru_with_noise.json`` com
+        Y-factor). Os ``defaults`` sao mesclados (o ultimo vence) e o bloco
+        ``noise_config`` e' preservado.
+        """
+        campanhas = [campanha for campanha in campaigns if campanha is not None]
+        if not campanhas:
+            raise ValueError("nenhuma campanha para combinar")
+
+        defaults: dict[str, Any] = {}
+        ruido: dict[str, Any] = {}
+        for campanha in campanhas:
+            defaults.update(
+                {
+                    chave: valor
+                    for chave, valor in campanha.defaults.items()
+                    if chave != "noise_config"
+                }
+            )
+            ruido.update(campanha.defaults.get("noise_config") or {})
+        if ruido:
+            defaults["noise_config"] = ruido
+
+        return cls(
+            name=name or " + ".join(campanha.name for campanha in campanhas),
+            description=description
+            or " | ".join(c.description for c in campanhas if c.description),
+            defaults=defaults,
+            steps=[step for campanha in campanhas for step in campanha.steps],
+            source=", ".join(c.source for c in campanhas if c.source) or None,
+            layout=campanhas[0].layout,
         )
 
 
@@ -234,23 +377,59 @@ class StepResult:
     def elapsed_s(self) -> float:
         return max(0.0, self.finished - self.started)
 
+    @property
+    def status(self) -> str:
+        """Rotulo curto do desfecho: ``PASS``, ``FAIL``, ``ERRO``, ``PULADO`` ou ``-``.
+
+        ``PASS``/``FAIL`` sao veredito dos **criterios** (a medicao foi feita e
+        comparada com a especificacao). ``ERRO`` e' falha de **aquisicao**
+        (instrumento nao respondeu, excecao, medida sem resultado) e nao deve
+        ser lido como reprovacao do DUT.
+        """
+        if self.skipped:
+            return "PULADO"
+        if self.error is not None or self.result is None:
+            return "ERRO"
+        if self.passed is None:
+            return "-"
+        return "PASS" if self.passed else "FAIL"
+
+    @property
+    def failure_kind(self) -> str | None:
+        """Origem do desfecho negativo: ``"aquisicao"``, ``"criterio"`` ou None."""
+        if self.skipped:
+            return None
+        if self.error is not None or self.result is None:
+            return "aquisicao"
+        if self.passed is False:
+            return "criterio"
+        return None
+
     def describe(self) -> str:
         """Linha de resumo em texto."""
         if self.skipped:
             return f"{self.step.label:<32} PULADO"
         if self.error:
-            return f"{self.step.label:<32} FALHOU  {self.error}"
+            return f"{self.step.label:<32} {self.error}"
         result = self.result
         if result is None:
-            return f"{self.step.label:<32} sem resultado"
+            return f"{self.step.label:<32} medida sem resultado de aquisicao"
         parcial = " (interrompido)" if self.interrupted else ""
         if self.step.tipo == "VSWR":
-            status = "-" if self.passed is None else ("PASS" if self.passed else "FAIL")
+            status = self.status
             return (
                 f"{self.step.label:<32} VSWR max {result.max_vswr:5.3f} @ "
                 f"{result.freq_at_max_vswr_hz / 1e6:7.1f} MHz | RL min "
                 f"{result.min_return_loss_db:5.2f} dB | {result.sweep_count} varreduras "
                 f"| {self.elapsed_s:5.1f} s | {status}{parcial}"
+            )
+        if self.step.tipo == "YFACTOR":
+            status = self.status
+            return (
+                f"{self.step.label:<32} T_sys mediana {result.median_system_temp_k:7.1f} K | "
+                f"NF {result.median_noise_figure_db:5.2f} dB | Y "
+                f"{result.median_y_db:5.2f} dB | {result.sweep_count} varreduras | "
+                f"{self.elapsed_s:5.1f} s | {status}{parcial}"
             )
         peak_f, peak_p = result.peak()
         return (
@@ -272,6 +451,8 @@ class StepResult:
             "pulado": self.skipped,
             "interrompido": self.interrupted,
         }
+        if self.step.layout:
+            base["layout"] = self.step.layout
         if self.error:
             base["erro"] = self.error
             return base
@@ -288,6 +469,9 @@ class StepResult:
                     "varreduras": result.sweep_count,
                 }
             )
+        elif self.step.tipo == "YFACTOR":
+            base.update(self.noise_dict())
+            base["pontos"] = len(result.frequencies)
         else:
             peak_f, peak_p = result.peak()
             base.update(
@@ -300,6 +484,28 @@ class StepResult:
                 }
             )
         return base
+
+    def noise_dict(self) -> dict[str, Any]:
+        """Resumo serializavel da medida de ruido (vazio se nao for Y-factor)."""
+        result = self.result
+        if self.step.tipo != "YFACTOR" or result is None:
+            return {}
+        return {
+            "t_sys_mediana_k": result.median_system_temp_k,
+            "t_sys_media_k": result.mean_system_temp_k,
+            "t_sys_max_k": result.max_system_temp_k,
+            "freq_t_sys_max_hz": result.freq_at_max_system_temp_hz,
+            "nf_mediana_db": result.median_noise_figure_db,
+            "nf_media_db": result.mean_noise_figure_db,
+            "y_mediano_db": result.median_y_db,
+            "t_excesso_mediana_k": result.median_excess_temp_k,
+            "t_cold_k": result.t_cold_k,
+            "t_hot_k": result.t_hot_k,
+            "ganho_trajeto_db": result.path_gain_db,
+            "rbw_hz": result.rbw_hz,
+            "varreduras_quente": result.sweep_count_hot,
+            "varreduras_fria": result.sweep_count_cold,
+        }
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -316,18 +522,30 @@ class CampaignRunner:
         save: bool = True,
         progress: Callable[[int, float, float], None] | None = None,
         on_step: Callable[[StepResult], None] | None = None,
+        wait_for_cold: Callable[[], None] | None = None,
+        on_phase: Callable[[str], None] | None = None,
     ):
         self.measurements = measurements
         self.campaign = campaign
         self.save = save
         self.progress = progress
         self.on_step = on_step
+        #: chamado entre as duas fases do Y-factor (operador desliga a fonte)
+        self.wait_for_cold = wait_for_cold
+        #: aviso de fase ("FONTE ON" / "FONTE OFF") para o painel/log
+        self.on_phase = on_phase
         self.results: list[StepResult] = []
         self._index = 0
+        #: posicoes ja' consumidas (executadas ou puladas). Existe para que o
+        #: painel possa rodar as etapas na **ordem escolhida** pelo operador,
+        #: fora da sequencia do arquivo, sem repetir nem perder nenhuma.
+        self._consumed: set[int] = set()
 
     # -- estado ------------------------------------------------------------
     @property
     def index(self) -> int:
+        """Posicao da proxima etapa pendente na ordem da campanha."""
+        self._avancar()
         return self._index
 
     @property
@@ -336,19 +554,46 @@ class CampaignRunner:
 
     @property
     def done(self) -> bool:
-        return self._index >= self.total
+        return self.next_step is None
 
     @property
     def remaining(self) -> list[CampaignStep]:
-        return self.campaign.steps[self._index :]
+        """Etapas ainda nao executadas, na ordem da campanha."""
+        return [
+            step
+            for pos, step in enumerate(self.campaign.steps)
+            if pos not in self._consumed
+        ]
 
     @property
     def next_step(self) -> CampaignStep | None:
-        return None if self.done else self.campaign.steps[self._index]
+        """Proxima etapa pendente na ordem da campanha."""
+        self._avancar()
+        if self._index >= self.total:
+            return None
+        return self.campaign.steps[self._index]
 
     def reset(self) -> None:
         """Zera o progresso (mantem os resultados ja' obtidos)."""
         self._index = 0
+        self._consumed.clear()
+
+    def _avancar(self) -> None:
+        """Pula as posicoes ja' consumidas fora de ordem."""
+        while self._index < self.total and self._index in self._consumed:
+            self._index += 1
+
+    def position_of(self, step: CampaignStep | str) -> int:
+        """Posicao da etapa na campanha (aceita tambem o label)."""
+        alvo = step if isinstance(step, CampaignStep) else self.step_by_label(step)
+        for pos, candidata in enumerate(self.campaign.steps):
+            if candidata is alvo or candidata.label == alvo.label:
+                return pos
+        raise KeyError(f"etapa fora da campanha: {alvo.label}")
+
+    def is_pending(self, step: CampaignStep | str) -> bool:
+        """True se a etapa ainda nao foi executada nem pulada."""
+        return self.position_of(step) not in self._consumed
 
     def step_by_label(self, label: str) -> CampaignStep:
         for step in self.campaign.steps:
@@ -386,6 +631,17 @@ class CampaignRunner:
                     progress=self.progress,
                     should_stop=should_stop,
                 )
+            elif step.tipo == "YFACTOR":
+                outcome.result = self.measurements.measure_yfactor(
+                    config,
+                    duration_sec=config.duration_sec,
+                    label=step.label if self.save else None,
+                    save=self.save,
+                    progress=self.progress,
+                    should_stop=should_stop,
+                    wait_for_cold=self.wait_for_cold,
+                    on_phase=self.on_phase,
+                )
             else:
                 outcome.result = self.measurements.measure_vswr_trace(
                     config,
@@ -404,6 +660,9 @@ class CampaignRunner:
         finally:
             outcome.finished = time.time()
             duracao = config.duration_sec or 0.0
+            if step.tipo == "YFACTOR":
+                # duas fases (fonte quente + fria), cada uma com duration_sec
+                duracao = 2.0 * duracao
             if outcome.result is not None:
                 if config.sweeps:
                     # janela por varreduras: interrompida se faltou alguma
@@ -423,23 +682,47 @@ class CampaignRunner:
         step = self.next_step
         if step is None:
             return None
-        self._index += 1
-        return self.run_step(step, should_stop=should_stop)
+        return self.run_queued_step(step, should_stop=should_stop)
+
+    def run_queued_step(
+        self,
+        step: CampaignStep | str,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> StepResult:
+        """Executa a etapa indicada, **na ordem em que ela foi pedida**.
+
+        Diferente de ``run_next_step`` (que segue o arquivo da campanha),
+        aqui a etapa pode ser qualquer uma das ainda pendentes — e' o que o
+        painel usa para rodar a fila escolhida pelo operador. A posicao e'
+        marcada como consumida, entao ``remaining``/``done`` continuam certos.
+        """
+        alvo = step if isinstance(step, CampaignStep) else self.step_by_label(step)
+        self._consumed.add(self.position_of(alvo))
+        self._avancar()
+        return self.run_step(alvo, should_stop=should_stop)
 
     def skip_next_step(self, reason: str = "pulada pelo operador") -> StepResult | None:
         """Marca a proxima etapa como pulada, sem tocar no instrumento."""
-        import logging
-        import time
-
         step = self.next_step
         if step is None:
             return None
-        self._index += 1
+        return self.skip_step(step, reason=reason)
+
+    def skip_step(
+        self, step: CampaignStep | str, reason: str = "pulada pelo operador"
+    ) -> StepResult:
+        """Marca a etapa indicada como pulada (nao aciona o instrumento)."""
+        import logging
+        import time
+
+        alvo = step if isinstance(step, CampaignStep) else self.step_by_label(step)
+        self._consumed.add(self.position_of(alvo))
+        self._avancar()
         agora = time.time()
-        outcome = StepResult(step=step, started=agora, finished=agora, skipped=True)
+        outcome = StepResult(step=alvo, started=agora, finished=agora, skipped=True)
         outcome.error = None
         outcome.passed = None
-        logging.getLogger("campanha").info("etapa '%s' pulada (%s)", step.label, reason)
+        logging.getLogger("campanha").info("etapa '%s' pulada (%s)", alvo.label, reason)
         self.results.append(outcome)
         if self.on_step:
             self.on_step(outcome)
@@ -470,13 +753,46 @@ class CampaignRunner:
             ret_loss = getattr(
                 result, "min_return_loss_db", getattr(result, "return_loss_db", None)
             )
-            if "max_vswr" in criteria and vswr > criteria["max_vswr"]:
-                return False
-            if (
-                "min_return_loss_db" in criteria
-                and ret_loss < criteria["min_return_loss_db"]
-            ):
-                return False
+            # valor ausente/NaN nao comprova conformidade: reprova. Sem isso o
+            # ``nan > limite`` (sempre False) faria a etapa passar.
+            if "max_vswr" in criteria:
+                if vswr is None or not math.isfinite(float(vswr)):
+                    return False
+                if float(vswr) > criteria["max_vswr"]:
+                    return False
+            if "min_return_loss_db" in criteria:
+                if ret_loss is None or not math.isfinite(float(ret_loss)):
+                    return False
+                if float(ret_loss) < criteria["min_return_loss_db"]:
+                    return False
+            return True
+
+        if step.tipo == "YFACTOR":
+            # os criterios de ruido usam a MEDIANA da curva (robusta a bins com
+            # tom/espurio), nao o maximo
+            medicoes = {
+                "system_temp_k": getattr(result, "median_system_temp_k", None),
+                "noise_figure_db": getattr(result, "median_noise_figure_db", None),
+                "path_gain_db": getattr(result, "path_gain_db", None),
+            }
+            for chave, valor in criteria.items():
+                limite = valor
+                if chave.startswith("max_"):
+                    nome = chave[4:]
+                    medido = medicoes.get(nome)
+                    if medido is None or not math.isfinite(float(medido)):
+                        # NaN (ex.: Y <= 0, fases invertidas) nao comprova
+                        # conformidade: reprova em vez de passar por omissao
+                        return False
+                    if float(medido) > float(limite):
+                        return False
+                elif chave.startswith("min_"):
+                    nome = chave[4:]
+                    medido = medicoes.get(nome)
+                    if medido is None or not math.isfinite(float(medido)):
+                        return False
+                    if float(medido) < float(limite):
+                        return False
             return True
 
         peak_freq, peak_level = result.peak()

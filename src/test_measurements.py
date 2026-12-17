@@ -5,31 +5,45 @@ Os testes de medicao usam o FieldFox simulado (src/fieldfox_sim.py) e nao
 precisam de hardware.
 """
 
+import json
+import math
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from src import figures
-from src.campaign import DEFAULT_CAMPAIGN, Campaign, CampaignRunner
+from src import figures, report
+from src.campaign import (
+    DEFAULT_CAMPAIGN,
+    Campaign,
+    CampaignRunner,
+    CampaignStep,
+    StepResult,
+)
+from src.data_loader import discover, load_result
 from src.data_storage import MeasurementDatabase
 from src.fieldfox_sim import SimulatedInstrument, SimulatedTransport
 from src.measurements import (
     DetectorMode,
     MeasurementConfig,
     Measurements,
+    NoiseConfig,
     S21Result,
     SpectrumResult,
     VSWRResult,
     VSWRTraceResult,
     return_loss_to_vswr,
     vswr_to_return_loss,
+    watt_to_dbm,
+    yfactor_temperatures,
 )
 from src.parts import load_parts
 from src.report import format_summary
 from src.scpi_check import run_scpi_check
 from src.scpi_client import SCPIClient, SCPICommandBuilder, SCPIConfig, normalize_header
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def make_simulated_client(sweep_latency: float = 0.0):
@@ -272,6 +286,45 @@ class TestMeasurements(unittest.TestCase):
         self.assertAlmostEqual(settings["stop_freq_hz"], 1360e6)
         self.assertEqual(settings["num_points"], 101)
         self.assertEqual(settings["detector"].strip('"'), "POS")
+
+    def _posicao(self, prefixo: str) -> int:
+        enviados = [comando.strip() for comando, _ in self.client.history]
+        for indice, comando in enumerate(enviados):
+            if comando.upper().startswith(prefixo.upper()):
+                return indice
+        self.fail(f"comando {prefixo!r} nao foi enviado: {enviados}")
+
+    def test_auto_off_antes_dos_valores_de_banda(self):
+        """RBW/VBW so' valem se o AUTO for desligado ANTES da escrita.
+
+        Com o AUTO ligado (estado de fabrica) o N9912A reacopla a banda ao
+        span/pontos e o valor da config era descartado -- por isso o pedido
+        de RBW/VBW saia ("nao honrava a configuracao no SA").
+        """
+        config = self._config(points=101)
+        self.assertTrue(self.measurements.configure_sweep(config))
+        self.assertLess(
+            self._posicao("SENS:BAND:RES:AUTO OFF"), self._posicao("SENS:BAND:RES 2")
+        )
+        self.assertLess(
+            self._posicao("SENS:BAND:VID:AUTO OFF"), self._posicao("SENS:BAND:VID 1")
+        )
+        # e depois do span e do numero de pontos (que reacoplam a banda)
+        self.assertLess(
+            self._posicao("SENS:SWE:POIN"), self._posicao("SENS:BAND:RES 2")
+        )
+
+    def test_banda_pedida_e_lida_de_volta(self):
+        """O resultado carrega o RBW real; se o instrumento trocar, o log avisa."""
+        config = self._config(points=101)
+        config.rbw_hz = 200e3
+        config.vbw_hz = 10e3
+        self.assertTrue(self.measurements.configure_sweep(config))
+        self.assertAlmostEqual(self.measurements.actual_rbw_hz, 200e3)
+        self.assertAlmostEqual(self.measurements.actual_vbw_hz, 10e3)
+        resultado = self.measurements.measure_spectrum(config)
+        self.assertIsNotNone(resultado)
+        self.assertAlmostEqual(resultado.rbw_hz, 200e3)
 
     def test_single_sweep_spectrum(self):
         result = self.measurements.measure_spectrum(self._config(points=201))
@@ -680,6 +733,28 @@ class TestCampaignRunner(unittest.TestCase):
         self.assertTrue(runner.done)
         self.assertEqual(len(runner.results), 2)
 
+    def test_run_queued_step_fora_da_ordem(self):
+        """A fila do painel pode rodar a 2a etapa antes da 1a."""
+        runner = CampaignRunner(self.measurements, _campanha_teste(), save=False)
+        primeiro = runner.run_queued_step("sa_teste")
+        self.assertEqual(primeiro.step.label, "sa_teste")
+        self.assertEqual([s.label for s in runner.remaining], ["vswr_teste"])
+        self.assertFalse(runner.done)
+
+        segundo = runner.run_queued_step("vswr_teste")
+        self.assertEqual(segundo.step.label, "vswr_teste")
+        self.assertTrue(runner.done)
+        self.assertEqual(
+            [r.step.label for r in runner.results], ["sa_teste", "vswr_teste"]
+        )
+
+    def test_skip_step_fora_da_ordem(self):
+        runner = CampaignRunner(self.measurements, _campanha_teste(), save=False)
+        outcome = runner.skip_step("sa_teste", "sem cabo do filtro02")
+        self.assertTrue(outcome.skipped)
+        self.assertEqual([s.label for s in runner.remaining], ["vswr_teste"])
+        self.assertEqual(runner.next_step.label, "vswr_teste")
+
     def test_resumo_serializavel(self):
         runner = CampaignRunner(self.measurements, _campanha_teste(), save=False)
         runner.run_all()
@@ -689,6 +764,102 @@ class TestCampaignRunner(unittest.TestCase):
             self.assertIn("tempo_aquisicao_s", dados)
         texto = format_summary(runner.results, runner.campaign)
         self.assertIn("vswr_teste", texto)
+
+
+class TestCampaignPanelFila(unittest.TestCase):
+    """Caixa de selecao do painel: a ordem dos cliques e' a ordem de execucao."""
+
+    CAMPANHA = {
+        "name": "fila",
+        "defaults": {
+            "start_freq_hz": 960e6,
+            "stop_freq_hz": 1360e6,
+            "rbw_hz": 20e3,
+            "vbw_hz": 100e3,
+            "num_points": 51,
+            "duration_sec": 0.0,
+            "sweeps": 2,
+        },
+        "steps": [
+            {"label": "cabo_a", "tipo": "VSWR"},
+            {"label": "sa_b", "tipo": "SA"},
+            {"label": "cabo_c", "tipo": "VSWR"},
+        ],
+    }
+
+    def setUp(self):
+        from src.panel import CampaignPanel
+
+        self._tmp = TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        caminho = self.dir / "fila.json"
+        caminho.write_text(json.dumps(self.CAMPANHA), encoding="utf-8")
+
+        self.client, self.instrument = make_simulated_client()
+        self.measurements = Measurements(self.client)
+        self.panel = CampaignPanel(
+            self.measurements,
+            {"campanha": caminho, "salvar": False},
+            campanhas_dir=self.dir,
+        )
+
+    def tearDown(self):
+        self.client.disconnect()
+        self._tmp.cleanup()
+
+    def test_ordem_dos_cliques_vira_fila(self):
+        self.panel.seletor.value = ("cabo_c",)
+        self.panel.seletor.value = ("cabo_c", "sa_b")  # clicou 2o no sa_b
+        self.assertEqual(self.panel.ordem_selecao, ["cabo_c", "sa_b"])
+        self.assertEqual(
+            [valor for _, valor in self.panel.fila.options], ["cabo_c", "sa_b"]
+        )
+
+    def test_desmarcar_remove_da_fila(self):
+        self.panel.seletor.value = ("cabo_a", "sa_b", "cabo_c")
+        self.panel.seletor.value = ("sa_b", "cabo_c")
+        self.assertEqual(self.panel.ordem_selecao, ["sa_b", "cabo_c"])
+
+    def test_subir_e_descer_reordenam(self):
+        self.panel.selecionar("cabo_a", "sa_b")
+        self.panel.fila.value = "sa_b"
+        self.panel.subir()
+        self.assertEqual(self.panel.ordem_selecao, ["sa_b", "cabo_a"])
+        self.panel.descer()
+        self.assertEqual(self.panel.ordem_selecao, ["cabo_a", "sa_b"])
+
+    def test_limpar_zera_a_fila(self):
+        self.panel.selecionar("cabo_a", "sa_b")
+        self.panel.limpar()
+        self.assertEqual(self.panel.ordem_selecao, [])
+        self.assertEqual(self.panel.fila_pendente(), [])
+
+    def test_fila_executa_na_ordem_escolhida(self):
+        self.panel.selecionar("cabo_c", "cabo_a")
+        self.panel._rodar(self.panel.fila_pendente())
+        self.assertEqual(
+            [resultado.step.label for resultado in self.panel.results],
+            ["cabo_c", "cabo_a"],
+        )
+        self.assertFalse(self.panel.done)  # sa_b segue pendente
+        self.assertEqual([s.label for s in self.panel.runner.remaining], ["sa_b"])
+        # etapa executada sai da fila
+        self.assertEqual(self.panel.ordem_selecao, [])
+
+    def test_pular_descarta_a_primeira_da_fila(self):
+        self.panel.selecionar("sa_b", "cabo_a")
+        self.panel.pular()
+        self.assertEqual(self.panel.fila_pendente(), ["cabo_a"])
+        self.assertEqual(self.panel.results[0].status, "PULADO")
+
+    def test_reset_devolve_etapas_pendentes(self):
+        self.panel.selecionar("cabo_c", "cabo_a")
+        self.panel._rodar(self.panel.fila_pendente())
+        self.assertFalse(self.panel.runner.is_pending("cabo_c"))
+
+        self.panel.reset()
+        self.assertTrue(self.panel.runner.is_pending("cabo_c"))
+        self.assertEqual(len(self.panel.runner.remaining), 3)
 
 
 class TestFigures(unittest.TestCase):
@@ -1189,6 +1360,457 @@ class TestLayout(unittest.TestCase):
         self.assertGreaterEqual(len(edges), 3)
         self.assertEqual(unknown_labels(edges, load_parts()), [])
         self.assertTrue(chain_text(edges).startswith("SA ->"))
+
+
+# ---------------------------------------------------------------------------
+# Y-factor (medidas de ruido)
+# ---------------------------------------------------------------------------
+NOISE_CAMPAIGN = ROOT / "campaigns" / "uirapuru_with_noise.json"
+
+
+class TestYFactorTemperature(unittest.TestCase):
+    """Conversao potencia quente/fria -> T_sys / NF (funcao pura)."""
+
+    def test_recupera_a_temperatura_do_dut(self):
+        # DUT com 3 dB de perda: T_dut = T0*(10**(3/10) - 1) ~= 289 K
+        ganho_db = 30.0
+        rbw = 1e6
+        ganho = 10.0 ** (ganho_db / 10.0)
+        t_dut = 290.0 * (10.0 ** (3.0 / 10.0) - 1.0)
+        k = 1.380649e-23
+        frio = watt_to_dbm(k * rbw * ganho * (290.0 + t_dut))
+        quente = watt_to_dbm(k * rbw * ganho * (290.0 + t_dut + 9000.0))
+        curvas = yfactor_temperatures(
+            [quente], [frio], rbw, NoiseConfig(t_cold_k=290.0, path_gain_db=ganho_db)
+        )
+        self.assertAlmostEqual(curvas["system_temp_k"][0], t_dut, delta=2.0)
+        self.assertAlmostEqual(curvas["noise_figure_db"][0], 3.0, delta=0.05)
+        self.assertAlmostEqual(curvas["excess_temp_k"][0], 9000.0, delta=5.0)
+
+    def test_temperatura_quente_dispensa_ganho(self):
+        rbw = 1e6
+        k = 1.380649e-23
+        frio = watt_to_dbm(k * rbw * 290.0)
+        quente = watt_to_dbm(k * rbw * (290.0 + 9000.0))
+        curvas = yfactor_temperatures(
+            [quente], [frio], rbw, NoiseConfig(t_cold_k=290.0, t_hot_k=9290.0)
+        )
+        self.assertAlmostEqual(curvas["system_temp_k"][0], 0.0, delta=1.0)
+        self.assertAlmostEqual(curvas["noise_figure_db"][0], 0.0, delta=0.05)
+
+    def test_exige_referencia_quente(self):
+        with self.assertRaises(ValueError):
+            yfactor_temperatures([-70.0], [-90.0], 1e6, NoiseConfig())
+
+    def test_y_menor_que_um_vira_nan(self):
+        curvas = yfactor_temperatures(
+            [-90.0], [-70.0], 1e6, NoiseConfig(t_hot_k=9290.0)
+        )
+        self.assertFalse(math.isfinite(curvas["system_temp_k"][0]))
+        self.assertFalse(math.isfinite(curvas["noise_figure_db"][0]))
+
+
+class TestYFactorMeasurement(unittest.TestCase):
+    """Medida completa no FieldFox simulado."""
+
+    def setUp(self):
+        self.client, self.instrument = make_simulated_client()
+        self.tmp = TemporaryDirectory()
+        self.measurements = Measurements(self.client, data_dir=self.tmp.name)
+
+    def tearDown(self):
+        self.client.disconnect()
+        self.tmp.cleanup()
+
+    def _config(self, ganho_db=30.0, points=51, duration=0.25):
+        return MeasurementConfig(
+            start_freq_hz=1000e6,
+            stop_freq_hz=1300e6,
+            rbw_hz=1e6,
+            vbw_hz=100e3,
+            num_points=points,
+            duration_sec=duration,
+            noise=NoiseConfig(t_cold_k=290.0, path_gain_db=ganho_db, average_points=5),
+        )
+
+    def test_mede_duas_fases_e_recupera_a_perda(self):
+        self.instrument.set_device(
+            {"kind": "flat", "il_db": 3.0, "floor_dbm": -96.0, "tones": []}
+        )
+        fases = []
+        resultado = self.measurements.measure_yfactor(
+            self._config(), on_phase=fases.append
+        )
+        self.assertIsNotNone(resultado)
+        self.assertEqual(len(resultado.frequencies), 51)
+        self.assertEqual(len(fases), 2)
+        self.assertIn("FONTE ON", fases[0])
+        self.assertIn("FONTE OFF", fases[1])
+        self.assertGreaterEqual(resultado.sweep_count_hot, 1)
+        self.assertGreaterEqual(resultado.sweep_count_cold, 1)
+        # 3 dB de perda -> ~288 K de temperatura de ruido do DUT
+        self.assertAlmostEqual(resultado.median_system_temp_k, 288.0, delta=15.0)
+        self.assertAlmostEqual(resultado.median_noise_figure_db, 3.0, delta=0.2)
+
+    def test_salva_csv_e_json_recarregaveis(self):
+        resultado = self.measurements.measure_yfactor(
+            self._config(), label="yf_teste", save=True
+        )
+        self.assertIsNotNone(resultado)
+        itens = [item for item in discover(self.tmp.name) if item.tipo == "YFACTOR"]
+        self.assertEqual(len(itens), 1)
+        carregado = load_result(itens[0])
+        self.assertEqual(carregado.label, "yf_teste")
+        self.assertEqual(len(carregado.frequencies), 51)
+        self.assertAlmostEqual(
+            carregado.median_system_temp_k, resultado.median_system_temp_k, delta=1e-6
+        )
+        self.assertAlmostEqual(
+            carregado.median_noise_figure_db,
+            resultado.median_noise_figure_db,
+            delta=1e-6,
+        )
+
+
+class TestYFactorCampaign(unittest.TestCase):
+    """Etapa YFACTOR dentro da campanha."""
+
+    def _step(self, **extra):
+        dados = {
+            "label": "yf_teste",
+            "tipo": "YFactor",
+            "start_freq_hz": 1000e6,
+            "stop_freq_hz": 1300e6,
+            "rbw_hz": 1e6,
+            "num_points": 51,
+            "duration_sec": 0.0,
+            "pass_criteria": {"max_system_temp_k": 500},
+        }
+        dados.update(extra)
+        return CampaignStep.from_dict(dados)
+
+    def test_tipo_normalizado(self):
+        self.assertEqual(self._step().tipo, "YFACTOR")
+        with self.assertRaises(ValueError):
+            CampaignStep.from_dict({"label": "x", "tipo": "S21"})
+
+    def test_noise_config_vem_do_bloco_da_campanha(self):
+        defaults = {
+            "noise_config": {
+                "T_COLD_K": 300.0,
+                "SA_PATH_GAIN_DB": 31.5,
+                "YF_AVERAGE_POINTS": 7,
+            }
+        }
+        noise = self._step().noise_config(defaults)
+        self.assertEqual(noise.t_cold_k, 300.0)
+        self.assertEqual(noise.path_gain_db, 31.5)
+        self.assertEqual(noise.average_points, 7)
+
+    def test_campos_da_etapa_sobrepoem_o_bloco(self):
+        defaults = {"noise_config": {"SA_PATH_GAIN_DB": 31.5}}
+        noise = self._step(sa_path_gain_db=0.0).noise_config(defaults)
+        self.assertEqual(noise.path_gain_db, 0.0)
+
+    def test_janela_e_por_tempo_e_nao_por_varreduras(self):
+        config = self._step(duration_sec=None).to_config({"duration_sec": 10.0})
+        self.assertEqual(config.duration_sec, 10.0)
+        self.assertIsNone(config.sweeps)
+        self.assertIsNotNone(config.noise)
+        with self.assertRaises(ValueError):
+            self._step(sweeps=5).to_config({})
+
+    def test_criterios_de_ruido(self):
+        step = self._step(pass_criteria={"max_system_temp_k": 500})
+        resultado = SimpleNamespace(
+            median_system_temp_k=400.0,
+            median_noise_figure_db=2.0,
+            path_gain_db=31.5,
+        )
+        self.assertTrue(CampaignRunner.check_criteria(step, resultado))
+        resultado.median_system_temp_k = 800.0
+        self.assertFalse(CampaignRunner.check_criteria(step, resultado))
+
+    def test_criterio_de_ganho_de_trajeto(self):
+        step = self._step(
+            pass_criteria={"max_system_temp_k": 500, "max_path_gain_db": 2.0}
+        )
+        resultado = SimpleNamespace(
+            median_system_temp_k=100.0,
+            median_noise_figure_db=1.0,
+            path_gain_db=31.5,
+        )
+        self.assertFalse(CampaignRunner.check_criteria(step, resultado))
+        resultado.path_gain_db = 0.0
+        self.assertTrue(CampaignRunner.check_criteria(step, resultado))
+
+    def test_campaign_runner_executa_e_resume(self):
+        client, instrument = make_simulated_client()
+        tmp = TemporaryDirectory()
+        try:
+            instrument.set_device(
+                {"kind": "flat", "il_db": 2.0, "floor_dbm": -96.0, "tones": []}
+            )
+            measurements = Measurements(client, data_dir=tmp.name)
+            campanha = Campaign.from_dict(
+                {
+                    "name": "ruido",
+                    "defaults": {"num_points": 31, "duration_sec": 0.25},
+                    "noise_config": {
+                        "T_COLD_K": 290.0,
+                        "SA_PATH_GAIN_DB": 30.0,
+                        "YF_AVERAGE_POINTS": 5,
+                    },
+                    "steps": [
+                        {
+                            "label": "yf_teste",
+                            "tipo": "YFactor",
+                            "start_freq_hz": 1000e6,
+                            "stop_freq_hz": 1300e6,
+                            "rbw_hz": 1e6,
+                            "pass_criteria": {"max_system_temp_k": 500},
+                        }
+                    ],
+                }
+            )
+            runner = CampaignRunner(measurements, campanha, save=True)
+            resultado = runner.run_next_step()
+            self.assertIsNotNone(resultado)
+            self.assertIsNone(resultado.error)
+            self.assertTrue(resultado.passed)
+            self.assertAlmostEqual(
+                resultado.result.median_noise_figure_db, 2.0, delta=0.2
+            )
+            linha = resultado.describe()
+            self.assertIn("T_sys", linha)
+            self.assertIn("NF", linha)
+            dicionario = resultado.to_dict()
+            self.assertIn("t_sys_mediana_k", dicionario)
+            self.assertEqual(dicionario["tipo"], "YFACTOR")
+            self.assertEqual(len(discover(tmp.name)), 1)
+        finally:
+            client.disconnect()
+            tmp.cleanup()
+
+    def test_campanha_de_ruido_do_repositorio_carrega(self):
+        campanha = Campaign.from_file(NOISE_CAMPAIGN)
+        ruido = [step for step in campanha.steps if step.tipo == "YFACTOR"]
+        self.assertEqual(len(ruido), 3)
+        self.assertIn("noise_config", campanha.defaults)
+        self.assertEqual(ruido[0].to_config(campanha.defaults).noise.path_gain_db, 31.5)
+        baseline = campanha.steps[-1]
+        self.assertEqual(baseline.to_config(campanha.defaults).noise.path_gain_db, 0.0)
+
+
+class TestYFactorReportAndFigures(unittest.TestCase):
+    def test_figura_de_ruido_tem_dois_paineis(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from src.measurements import YFactorResult
+
+        frequencias = [1.0e9 + i * 1e6 for i in range(10)]
+        resultado = YFactorResult(
+            frequencies=frequencias,
+            hot_dbm=[-80.0] * 10,
+            cold_dbm=[-95.0] * 10,
+            y_factor=[31.6] * 10,
+            y_db=[15.0] * 10,
+            excess_temp_k=[9000.0] * 10,
+            system_temp_k=[290.0] * 10,
+            noise_figure_db=[3.0] * 10,
+            rbw_hz=1e6,
+            t_cold_k=290.0,
+            path_gain_db=30.0,
+        )
+        step = CampaignStep.from_dict({"label": "yf", "tipo": "YFactor"})
+        medidas = [StepResult(step=step, result=resultado, passed=True)]
+        figura = figures.yfactor_plot(medidas)
+        self.assertEqual(len(figura.axes), 2)
+        with TemporaryDirectory() as tmp:
+            caminhos = figures.save_all(medidas, tmp, {})
+            nomes = [caminho.name for caminho in caminhos]
+            self.assertIn("05_ruido_yfactor.png", nomes)
+            self.assertEqual(len(nomes), 5)
+
+    def test_figura_sem_ruido_nao_e_gerada(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        figura = figures.yfactor_plot([])
+        self.assertEqual(len(figura.axes), 2)
+        with TemporaryDirectory() as tmp:
+            nomes = [c.name for c in figures.save_all([], tmp, {})]
+            self.assertNotIn("05_ruido_yfactor.png", nomes)
+
+    def test_relatorio_guarda_configuracao_de_ruido(self):
+        campanha = Campaign.from_file(NOISE_CAMPAIGN)
+        relatorio = report.build_report(campanha, [], instrument="SIM", modo="simulado")
+        self.assertEqual(relatorio["configuracao_ruido"]["T_COLD_K"], 290.0)
+        self.assertEqual(relatorio["configuracao_ruido"]["SA_PATH_GAIN_DB"], 31.5)
+
+
+class TestQualidadeDasMedidas(unittest.TestCase):
+    """Medida invalida nao e' reprovacao do DUT; T_sys tem uma so' fonte."""
+
+    @staticmethod
+    def _yfactor(y_db, t_sys, nf, excesso=None, path_gain=None):
+        from src.measurements import YFactorResult
+
+        frequencias = [1.0e9 + i * 1e6 for i in range(5)]
+        return YFactorResult(
+            frequencies=frequencias,
+            hot_dbm=[-50.0] * 5,
+            cold_dbm=[-70.0] * 5,
+            y_factor=[10.0 ** (y_db / 10.0)] * 5,
+            y_db=[y_db] * 5,
+            excess_temp_k=[excesso if excesso is not None else 5000.0] * 5,
+            system_temp_k=[t_sys] * 5,
+            noise_figure_db=[nf] * 5,
+            rbw_hz=1e6,
+            t_cold_k=290.0,
+            path_gain_db=path_gain,
+        )
+
+    def _etapa(self, resultado, criterios=None, label="yf"):
+        step = CampaignStep.from_dict(
+            {"label": label, "tipo": "YFactor", "pass_criteria": criterios or {}}
+        )
+        return StepResult(step=step, result=resultado, passed=False)
+
+    def test_fases_invertidas_e_invalida(self):
+        diagnostico = report.diagnose_noise(
+            self._yfactor(-5.0, float("nan"), float("nan"))
+        )
+        self.assertEqual(diagnostico.status, "fases_invertidas")
+        self.assertFalse(diagnostico.valid)
+
+    def test_fonte_off_e_invalida(self):
+        diagnostico = report.diagnose_noise(self._yfactor(0.0, 1.8e6, 38.0))
+        self.assertEqual(diagnostico.status, "fonte_off")
+        self.assertFalse(diagnostico.valid)
+
+    def test_ganho_inconsistente_detecta_enr_absurdo(self):
+        resultado = self._yfactor(9.6, 141724.0, 26.9, path_gain=31.5)
+        diagnostico = report.diagnose_noise(resultado, max_system_temp_k=500.0)
+        self.assertEqual(diagnostico.status, "ganho_inconsistente")
+        self.assertFalse(diagnostico.valid)
+        # a mensagem precisa dizer o que corrigir
+        self.assertIn("SA_PATH_GAIN_DB", diagnostico.detail)
+
+    def test_medida_boa_e_valida(self):
+        resultado = self._yfactor(15.0, 290.0, 3.0, excesso=9000.0)
+        diagnostico = report.diagnose_noise(resultado, max_system_temp_k=500.0)
+        self.assertTrue(diagnostico.valid)
+
+    def test_resumo_ignora_medidas_invalidas(self):
+        boas = [self._etapa(self._yfactor(15.0, 290.0, 3.0, excesso=9000.0))]
+        ruins = [
+            self._etapa(self._yfactor(-5.0, float("nan"), float("nan"))),
+            self._etapa(self._yfactor(9.6, 141724.0, 26.9, path_gain=31.5)),
+        ]
+        resumo = report.noise_summary(boas + ruins)
+        self.assertEqual(resumo["medidas"], 3)
+        self.assertEqual(resumo["validas"], 1)
+        self.assertAlmostEqual(resumo["t_sys_k"], 290.0, delta=1.0)
+        self.assertIn("290 K", resumo["texto"])
+
+    def test_resumo_sem_medida_valida_nao_inventa_t_sys(self):
+        ruins = [
+            self._etapa(self._yfactor(-5.0, float("nan"), float("nan"))),
+            self._etapa(self._yfactor(9.6, 141724.0, 26.9, path_gain=31.5)),
+        ]
+        resumo = report.noise_summary(ruins)
+        self.assertEqual(resumo["validas"], 0)
+        self.assertIsNone(resumo["t_sys_k"])
+        self.assertIn("nao determinado", resumo["texto"])
+
+    def test_vswr_saturado_e_medida_invalida(self):
+        traco = VSWRTraceResult(
+            frequencies=[960e6, 1000e6],
+            vswr=[33.0, 33.0],
+            return_loss_db=[0.52, 0.53],
+            timestamp=0.0,
+            max_vswr=33.0,
+            min_return_loss_db=0.52,
+        )
+        self.assertTrue(report.vswr_is_open(traco))
+        step = CampaignStep.from_dict({"label": "cabo", "tipo": "VSWR"})
+        outcome = StepResult(step=step, result=traco, passed=False)
+        self.assertIsNotNone(report.invalid_reason(outcome))
+
+    def test_cabo_bom_nao_e_medida_invalida(self):
+        traco = VSWRTraceResult(
+            frequencies=[960e6, 1000e6],
+            vswr=[1.05, 1.10],
+            return_loss_db=[26.0, 20.0],
+            timestamp=0.0,
+            max_vswr=1.10,
+            min_return_loss_db=20.0,
+        )
+        self.assertFalse(report.vswr_is_open(traco))
+
+    def test_cenario_de_ganho_escala_t_sys(self):
+        resultado = self._yfactor(9.62, 141724.0, 26.9, excesso=1.154e6, path_gain=31.5)
+        linhas = report.noise_gain_scenarios(resultado, [31.5, 41.5])
+        self.assertEqual([round(item["ganho_db"], 1) for item in linhas], [31.5, 41.5])
+        atual, mais_dez = linhas
+        self.assertIsNotNone(atual["t_sys_k"])
+        self.assertAlmostEqual(atual["t_sys_k"] / mais_dez["t_sys_k"], 10.0, delta=1.0)
+        self.assertAlmostEqual(atual["enr_db"] - mais_dez["enr_db"], 10.0, delta=0.05)
+
+    def test_diagnostico_indica_ganho_sugerido_e_teto(self):
+        resultado = self._yfactor(9.62, 141724.0, 26.9, excesso=1.154e6, path_gain=31.5)
+        diagnostico = report.diagnose_noise(resultado, max_system_temp_k=500.0)
+        self.assertEqual(diagnostico.status, "ganho_inconsistente")
+        self.assertAlmostEqual(diagnostico.gain_suggested_db, 54.0, delta=1.0)
+        self.assertAlmostEqual(diagnostico.gain_max_db, 58.4, delta=1.0)
+        self.assertIn("LNAs", diagnostico.detail)
+
+    def test_nf_da_fase_fria_usa_o_nivel_absoluto(self):
+        import math
+
+        resultado = self._yfactor(9.62, 141724.0, 26.9, excesso=1.154e6, path_gain=31.5)
+        # _yfactor grava cold = -70 dBm com RBW de 1 MHz
+        nf = report.cold_level_nf_db(resultado, 76.9)
+        esperado = -70.0 + 174.0 - 10.0 * math.log10(1e6) - 76.9
+        self.assertAlmostEqual(nf, esperado, delta=0.01)
+        self.assertLess(nf, 0.0)  # NF negativo = ganho impossivel para esse nivel
+
+    def test_diagnostico_compara_ganho_da_cadeia(self):
+        resultado = self._yfactor(9.62, 141724.0, 26.9, excesso=1.154e6, path_gain=31.5)
+        diagnostico = report.diagnose_noise(
+            resultado, max_system_temp_k=500.0, chain_gain_db=76.9
+        )
+        self.assertEqual(diagnostico.chain_gain_db, 76.9)
+        self.assertLess(diagnostico.cold_nf_implied_db, 0.0)
+        self.assertIn("impossivel", diagnostico.detail)
+        self.assertIn("76.9", diagnostico.detail)
+        dados = diagnostico.as_dict()
+        self.assertEqual(dados["ganho_cadeia_db"], 76.9)
+        self.assertLess(dados["nf_fase_fria_db"], 0.0)
+
+    def test_cadeia_compativel_nao_gera_aviso_de_nf_negativo(self):
+        resultado = self._yfactor(9.62, 141724.0, 26.9, excesso=1.154e6, path_gain=31.5)
+        diagnostico = report.diagnose_noise(
+            resultado, max_system_temp_k=500.0, chain_gain_db=20.0
+        )
+        self.assertGreater(diagnostico.cold_nf_implied_db, 0.0)
+        self.assertNotIn("impossivel", diagnostico.detail)
+
+    def test_figura_de_ruido_omite_curva_invalida(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        boa = self._etapa(self._yfactor(15.0, 290.0, 3.0, excesso=9000.0), label="boa")
+        ruim = self._etapa(
+            self._yfactor(-5.0, float("nan"), float("nan")), label="ruim"
+        )
+        figura = figures.yfactor_plot([boa, ruim], com_y=True)
+        self.assertEqual(len(figura.axes), 3)
+        # painel de T_sys tem so' a medida valida + limite/titulo
+        rotulos_t = figura.axes[1].get_legend_handles_labels()[1]
+        self.assertEqual(len(rotulos_t), 1)
 
 
 if __name__ == "__main__":
